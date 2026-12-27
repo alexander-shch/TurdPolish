@@ -14,6 +14,7 @@
 #include "WindowsDefaultMic.h"
 #include "StandaloneMonitorControl.h"
 #include "SessionPreviewQueue.h"
+#include "StandalonePreferences.h"
 #include "Parameters.h"
 
 namespace
@@ -43,16 +44,21 @@ private:
 class TurdPolishWindow final : public juce::StandaloneFilterWindow
 {
 public:
-    TurdPolishWindow (juce::PropertySet* settings, std::function<void()> hide, std::function<void()> pluginReset)
+    TurdPolishWindow (juce::PropertySet* settings, std::function<void()> hide,
+                      std::function<void()> close, std::function<void()> pluginReset)
         : StandaloneFilterWindow ("TurdPolish", juce::Colour (0xff141517),
                                   std::make_unique<TurdPolishPluginHolder> (settings, std::move (pluginReset))),
-          hideWindow (std::move (hide))
+          hideWindow (std::move (hide)), requestClose (std::move (close))
     {
         setIcon (juce::ImageFileFormat::loadFrom (BinaryData::TurdPolishTray_png,
                                                   BinaryData::TurdPolishTray_pngSize));
     }
 
-    void closeButtonPressed() override { hideWindow(); }
+    void closeButtonPressed() override
+    {
+        if (requestClose) requestClose();
+        else hideWindow();
+    }
 
     void minimisationStateChanged (bool minimised) override
     {
@@ -61,6 +67,7 @@ public:
 
 private:
     std::function<void()> hideWindow;
+    std::function<void()> requestClose;
 };
 
 struct SignalCheckSnapshot
@@ -241,6 +248,7 @@ class TurdPolishTray final : public WindowsTrayIcon
 {
 public:
     std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute, toggleSuperstar;
+    std::function<void()> saveSettings;
 
     TurdPolishTray ()
     {
@@ -385,6 +393,7 @@ private:
         menu.addItem (1, "Show TurdPolish");
         menu.addItem (2, "Virtual microphone setup...");
         menu.addItem (3, "Audio settings...");
+        menu.addSubMenu ("App settings", makePreferencesMenu());
         menu.addItem (5, "Rename virtual microphone...");
         menu.addSubMenu ("Keyboard shortcuts", makeShortcutMenu());
         menu.addSeparator();
@@ -399,8 +408,50 @@ private:
             if (choice == 3 && safe->audioSettings) safe->audioSettings();
             if (choice == 5 && safe->renameMicrophone) safe->renameMicrophone();
             if (choice == 4 && safe->quit) safe->quit();
+            safe->handlePreferenceChoice (choice);
             safe->handleShortcutChoice (choice);
         });
+    }
+
+    juce::PopupMenu makePreferencesMenu() const
+    {
+        juce::PopupMenu menu;
+        menu.addItem (6, "Start TurdPolish when I sign in", true, isStartupEnabled());
+        menu.addItem (7, "Minimise to tray when I close TurdPolish", true, minimiseOnCloseEnabled());
+        return menu;
+    }
+
+    bool isStartupEnabled() const
+    {
+        return juce::WindowsRegistry::valueExists (turdpolish::standalone::startupRegistryValue);
+    }
+
+    bool minimiseOnCloseEnabled() const
+    {
+        return settings == nullptr || settings->getBoolValue ("minimiseOnClose", true);
+    }
+
+    void handlePreferenceChoice (int choice)
+    {
+        if (choice == 6)
+        {
+            const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+            const bool enable = ! isStartupEnabled();
+            const bool succeeded = enable
+                ? juce::WindowsRegistry::setValue (turdpolish::standalone::startupRegistryValue,
+                                                   turdpolish::standalone::startupCommandFor (executable))
+                : juce::WindowsRegistry::deleteValue (turdpolish::standalone::startupRegistryValue);
+            if (! succeeded)
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    "Could not update startup setting", "Windows did not allow the sign-in setting to be changed.");
+            return;
+        }
+
+        if (choice == 7 && settings != nullptr)
+        {
+            settings->setValue ("minimiseOnClose", ! minimiseOnCloseEnabled());
+            if (saveSettings) saveSettings();
+        }
     }
 
     std::array<Shortcut, 3> shortcuts {{
@@ -635,6 +686,16 @@ public:
             settings->setValue ("shouldMuteInput", true);
         }
         window = std::make_unique<TurdPolishWindow> (settings, [this] { hideWindow(); },
+                                                   [this, settings]
+                                                   {
+                                                       const bool minimiseOnClose = settings == nullptr
+                                                           || settings->getBoolValue ("minimiseOnClose", true);
+                                                       if (turdpolish::standalone::shouldHideOnClose (
+                                                               minimiseOnClose, tray != nullptr && tray->isAvailable()))
+                                                           hideWindow();
+                                                       else
+                                                           systemRequestedQuit();
+                                                   },
                                                    [this] { attachProcessorHandlers(); });
         if (maintainVirtualRoute && ! hasPreferredCableRoute())
             attemptAutomaticRoute();
@@ -648,6 +709,7 @@ public:
         tray->audioSettings = [this] { showAudioSettings(); };
         tray->renameMicrophone = [this] { renameVirtualMicrophone(); };
         tray->quit = [this] { systemRequestedQuit(); };
+        tray->saveSettings = [this] { appProperties.saveIfNeeded(); };
         tray->toggleMute = [this] { toggleLiveMic(); };
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);

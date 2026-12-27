@@ -3,6 +3,7 @@
 #include "MicProfiles.h"
 #include "FactoryPresets.h"
 #include "SessionPreviewQueue.h"
+#include "StandalonePreferences.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1288,6 +1289,20 @@ static int testSessionPreviewQueue()
     return ok ? 0 : 1;
 }
 
+static int testStandalonePreferences()
+{
+    const juce::File executable (R"(C:\Apps\TurdPolish\TurdPolish.exe)");
+    const auto command = standalone::startupCommandFor (executable);
+    bool ok = command == R"("C:\Apps\TurdPolish\TurdPolish.exe" --background)"
+        && standalone::shouldHideOnClose (true, true)
+        && ! standalone::shouldHideOnClose (false, true)
+        && ! standalone::shouldHideOnClose (true, false)
+        && ! standalone::shouldHideOnClose (false, false);
+
+    if (! ok) std::printf ("FAIL: standalone startup and close preferences\n");
+    return ok ? 0 : 1;
+}
+
 static int testStandalonePrivateSessionPreview()
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -1389,6 +1404,7 @@ int main (int argc, char** argv)
         return testConcurrentExports();
     int fails = testRealtimeSessionOwnership();
     fails += testSessionPreviewQueue();
+    fails += testStandalonePreferences();
     fails += testStandalonePrivateSessionPreview();
     fails += testQuickVoiceTestCapture();
     fails += testSessionCompareControls();

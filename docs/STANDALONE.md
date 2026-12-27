@@ -131,11 +131,14 @@ effect on routing.
 | Show the TurdPolish window | Ctrl+Alt+F10 |
 | Turn Superstar on or off | Ctrl+Alt+F11 |
 
-- Closing or minimizing the window hides it in the notification area while audio
-  continues. Click the tray icon to reopen it.
+- Right-click the tray icon and open **App settings** to choose whether TurdPolish
+  starts when you sign in and whether its close button minimises it to the tray.
+- When **Minimise to tray when I close TurdPolish** is on and the tray is available,
+  the close button hides the window while audio continues. Turn it off to close
+  TurdPolish. The title-bar minimise button continues to hide the window in the tray.
+- The Windows installer also offers **Start TurdPolish in the notification area when I
+  sign in**. The App settings checkbox can change this later.
 - Right-click the icon for audio settings, virtual microphone setup and **Exit TurdPolish**.
   Exit fully before installing an update.
-- The Windows installer offers a **Start TurdPolish in the notification area when I
-  sign in** option. Enable it during installation to start processing after sign-in.
 - Settings are saved when the window is hidden or the app exits. Use **Presets** to
   save and load named processing settings.
