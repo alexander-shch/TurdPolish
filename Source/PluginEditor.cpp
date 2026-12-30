@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "ReleaseCheck.h"
 #include "FactoryPresets.h"
+#include "PresetCatalog.h"
 #include "ReleaseVersion.h"
 #include <BinaryData.h>
 #include <algorithm>
@@ -21,16 +22,6 @@ constexpr const char* chainGroups[] = { "Gate", "Denoise", "Plosive Filter", "De
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
 constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
                                 "the processing sounds at similar volume during session playback.";
-const juce::Colour superstarAccent (0xFFFF750B), superstarBackground (0xFF0B0A09),
-                   superstarPanel (0xFF171617), superstarBorder (0xFF52321E),
-                   superstarText (0xFFF8F9FA);
-
-juce::Rectangle<int> superstarCardBounds (juce::Rectangle<int> area)
-{
-    area = area.withTrimmedBottom (135);
-    return area.withSizeKeepingCentre (std::min (536, area.getWidth() - 48), 400);
-}
-
 void drawCentredInk (juce::Graphics& g, const juce::Font& font, const juce::String& text,
                      juce::Rectangle<float> area, juce::Justification alignment = juce::Justification::centred)
 {
@@ -45,59 +36,6 @@ void drawCentredInk (juce::Graphics& g, const juce::Font& font, const juce::Stri
     const float xOffset = alignment.testFlags (juce::Justification::horizontallyCentred)
         ? area.getCentreX() - ink.getCentreX() : 0.0f;
     g.fillPath (letters, juce::AffineTransform::translation (xOffset, area.getCentreY() - ink.getCentreY()));
-}
-
-juce::ColourGradient superstarRainbow (juce::Rectangle<float> bounds)
-{
-    auto gradient = juce::ColourGradient::horizontal (juce::Colour (0xFFFF6FAD), bounds.getX(),
-                                                      juce::Colour (0xFFBA89FF), bounds.getRight());
-    gradient.addColour (0.25, juce::Colour (0xFFFF925E));
-    gradient.addColour (0.47, juce::Colour (0xFFFFD66E));
-    gradient.addColour (0.72, juce::Colour (0xFF7BE8DA));
-    return gradient;
-}
-
-void drawSuperstarStar (juce::Graphics& g, juce::Point<float> centre, float radius)
-{
-    juce::Path star;
-    star.addStar (centre, 5, radius * 0.46f, radius);
-    g.setGradientFill (superstarRainbow (star.getBounds()));
-    g.fillPath (star);
-}
-
-void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, float glow)
-{
-    g.fillAll (superstarBackground);
-
-    // Let each colour fall off before it reaches the centre of the controls.
-    const auto wash = [&g, glow] (juce::Rectangle<float> strip, juce::Point<float> edge,
-                                  juce::Point<float> inside, juce::Colour colour)
-    {
-        juce::ColourGradient gradient (colour.withAlpha (glow), edge,
-                                       colour.withAlpha (0.0f), inside, false);
-        gradient.addColour (0.36, colour.withAlpha (glow * 0.32f));
-        g.setGradientFill (gradient);
-        g.fillRect (strip);
-    };
-
-    const float horizontalDepth = area.getWidth() * (0.24f + 0.08f * glow);
-    const float verticalDepth = area.getHeight() * (0.19f + 0.07f * glow);
-    wash (area.withWidth (horizontalDepth), area.getTopLeft(),
-          area.getTopLeft().translated (horizontalDepth, 0.0f), juce::Colour (0xFFE84219));
-    wash (area.withLeft (area.getRight() - horizontalDepth), area.getTopRight(),
-          area.getTopRight().translated (-horizontalDepth, 0.0f), kAccentLight);
-    wash (area.withHeight (verticalDepth), area.getTopLeft(),
-          area.getTopLeft().translated (0.0f, verticalDepth), superstarAccent);
-    wash (area.withTop (area.getBottom() - verticalDepth), area.getBottomLeft(),
-          area.getBottomLeft().translated (0.0f, -verticalDepth), juce::Colour (0xFFDB391A));
-
-    const auto rim = area.reduced (3.0f);
-    g.setColour (superstarAccent.withAlpha (glow * 0.11f));
-    g.drawRoundedRectangle (rim, 15.0f, 7.0f);
-    auto gradient = juce::ColourGradient::horizontal (kAccentLight, rim.getX(), superstarAccent, rim.getRight());
-    gradient.multiplyOpacity (0.22f + 0.56f * glow);
-    g.setGradientFill (gradient);
-    g.drawRoundedRectangle (rim, 15.0f, 2.0f);
 }
 
 juce::StringArray choiceLabels (const char* id)
@@ -202,7 +140,8 @@ juce::String formatSeconds (double seconds)
 uint64_t computeParameterSignature (TurdPolishAudioProcessor& p)
 {
     uint64_t h = 1469598103934665603ull;
-    h ^= p.isSuperstarEnabled() ? (uint64_t) (p.getSuperstarMix() * 1000000.0f) + 1 : 0;
+    h ^= p.getAPVTS().getRawParameterValue (pid::singingEnabled)->load() > 0.5f
+        ? (uint64_t) (p.getAPVTS().getRawParameterValue (pid::singingMix)->load() * 1000000.0f) + 1 : 0;
     h *= 1099511628211ull;
     h ^= p.getReferenceRevision();
     h *= 1099511628211ull;
@@ -441,68 +380,32 @@ void ConsoleSlider::paint (juce::Graphics& g)
     }
 }
 
-void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+void PresetStatusCard::setStatus (juce::String name, juce::String effects)
 {
-    const auto frame = getLocalBounds().toFloat().reduced (1.0f);
-    if (getToggleState())
-    {
-        const float radius = frame.getHeight() * 0.5f;
-        g.setColour (down ? superstarPanel.darker (0.2f) : highlighted ? kControl : superstarPanel);
-        g.fillRoundedRectangle (frame, radius);
-        g.setColour (highlighted || hasKeyboardFocus (false) ? kAccentLight : superstarBorder);
-        g.drawRoundedRectangle (frame, radius, 1.0f);
+    if (name.isEmpty()) name = "Custom";
+    if (effects.isEmpty()) effects = "No effects active";
+    if (presetName == name && activeEffects == effects) return;
+    presetName = std::move (name);
+    activeEffects = std::move (effects);
+    setTooltip ("Current preset: " + presetName + "\nActive effects: " + activeEffects);
+    repaint();
+}
 
-        const auto font = uiFont (12.0f, true);
-        const float textWidth = juce::GlyphArrangement::getStringWidth (font, getButtonText());
-        const float iconX = frame.getCentreX() - (textWidth + 26.0f) * 0.5f;
-        const float cy = frame.getCentreY();
-        juce::Path arrow;
-        arrow.startNewSubPath (iconX + 6, cy - 5);
-        arrow.lineTo (iconX + 1, cy);
-        arrow.lineTo (iconX + 6, cy + 5);
-        arrow.startNewSubPath (iconX + 1, cy);
-        arrow.lineTo (iconX + 14, cy);
-        g.setColour (kAccentLight);
-        g.strokePath (arrow, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved,
-                                                  juce::PathStrokeType::rounded));
-        g.setColour (superstarText);
-        drawCentredInk (g, font, getButtonText(), frame.withLeft (iconX + 26.0f),
-                        juce::Justification::centredLeft);
-        return;
-    }
-
-    const auto border = superstarRainbow (frame);
-    const auto fill = juce::ColourGradient::horizontal (
-        juce::Colour (down ? 0xFF4E202E : highlighted ? 0xFF4F2436 : 0xFF351D31), frame.getX(),
-        juce::Colour (highlighted ? 0xFF37334F : 0xFF201D36), frame.getRight());
-    g.setGradientFill (fill);
-    g.fillRoundedRectangle (frame, 13.0f);
-    g.setGradientFill (border);
-    g.drawRoundedRectangle (frame, 13.0f, highlighted || hasKeyboardFocus (false) ? 2.3f : 1.5f);
-
-    const auto badge = juce::Rectangle<float> (44.0f, 44.0f)
-        .withCentre ({ frame.getX() + 34.0f, frame.getCentreY() });
-    g.setColour (juce::Colours::white.withAlpha (0.09f));
-    g.fillEllipse (badge);
-    drawSuperstarStar (g, badge.getCentre(), 17.0f);
-
-    auto textArea = frame.toNearestInt().reduced (16, 0).withTrimmedLeft (50);
-    const auto action = textArea.removeFromRight (108).reduced (0, 17);
-    g.setColour (juce::Colours::black.withAlpha (0.3f));
-    g.fillRoundedRectangle (action.toFloat(), 9.0f);
-    g.setColour (isEnabled() ? superstarText : juce::Colour (0xFFE9C3DA));
-    drawCentredInk (g, uiFont (12.0f, true), isEnabled() ? "Turn on" : "Unavailable",
-                    action.toFloat().reduced (6.0f, 0.0f));
-
-    textArea.removeFromRight (12);
-    textArea.removeFromTop (7);
-    g.setFont (uiFont (18.0f, true));
-    g.setColour (juce::Colours::white);
-    g.drawText (getButtonText(), textArea.removeFromTop (27), juce::Justification::centredLeft);
-    g.setFont (uiFont (12.0f));
-    g.setColour (juce::Colour (0xFFFFCFE5));
-    g.drawText ("Singing mode: saturation, doubling and ducked delay",
-                textArea.removeFromTop (22), juce::Justification::centredLeft);
+void PresetStatusCard::paint (juce::Graphics& g)
+{
+    CardComponent::paint (g);
+    auto bounds = getLocalBounds().reduced (14, 6);
+    g.setColour (kTextDim);
+    g.setFont (capsFont (9.5f));
+    g.drawText ("CURRENT PRESET", bounds.removeFromTop (15), juce::Justification::centredLeft, false);
+    g.setColour (kText);
+    g.setFont (uiFont (13.0f, true));
+    g.drawText (presetName, bounds.removeFromTop (20), juce::Justification::centredLeft, false);
+    g.setColour (kTextSoft);
+    g.setFont (uiFont (10.5f));
+    g.drawFittedText (juce::String ("Active effects") + kDot + activeEffects, bounds,
+                      juce::Justification::centredLeft,
+                      1, 0.9f);
 }
 
 void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
@@ -1075,7 +978,7 @@ void WaveformView::paint (juce::Graphics& g)
         {
             g.setColour (kAmber);
             g.setFont (uiFont (12.0f, true));
-            const auto hint = proc.supportsSuperstar()
+            const auto hint = proc.supportsStandalone()
                 ? "No input signal"
                 : "No input signal. Check the microphone selected in your host.";
             g.drawFittedText (hint,
@@ -3001,12 +2904,20 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         enableAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
             proc.getAPVTS(), enableParamId, enableButton);
         if (group == "Voice FX")
+        {
+            singingEnableButton.setButtonText ("Singing layer");
+            singingEnableButton.setTooltip ("Add the singing saturation, doubling, and ducked delay. This can be used with Voice FX.");
+            singingEnableButton.setWantsKeyboardFocus (true);
+            addAndMakeVisible (singingEnableButton);
+            singingEnableAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+                proc.getAPVTS(), pid::singingEnabled, singingEnableButton);
             enableButton.onClick = [&proc, this]
             {
                 if (enableButton.getToggleState() && proc.getAPVTS().getRawParameterValue (pid::fxMode)->load() < .5f)
                     if (auto* mode = proc.getAPVTS().getParameter (pid::fxMode))
                         mode->setValueNotifyingHost (mode->convertTo0to1 (1));
             };
+        }
     }
 
     if (group == "EQ")
@@ -3097,6 +3008,8 @@ void ModulePanel::resized()
 {
     if (hasEnable)
         enableButton.setBounds (getWidth() - 18 - 104, 34, 104, 26);
+    if (singingEnableAttach != nullptr)
+        singingEnableButton.setBounds (getWidth() - 18 - 230, 34, 116, 26);
 
     if (visualEq)
     {
@@ -3738,7 +3651,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
         juce::PopupMenu menu;
         menu.addItem (1, "User guide");
-        if (processor.supportsSuperstar()) menu.addItem (2, "Signal Check");
+        if (processor.supportsStandalone()) menu.addItem (2, "Signal Check");
         menu.addItem (3, "Check for updates", ! updateCheckRunning);
         juce::Component::SafePointer<TurdPolishAudioProcessorEditor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&helpButton),
@@ -3757,30 +3670,8 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     presetButton.setButtonText ("Presets");
     presetButton.border = kCardBorder;
     presetButton.fontSize = 13.0f;
-    presetButton.setTooltip ("Save or load the complete TurdPolish settings");
-    presetButton.onClick = [this]
-    {
-        juce::PopupMenu menu;
-        commitHistory();
-        menu.addItem (1, "Save current preset...");
-        menu.addItem (2, "Load preset...");
-        juce::PopupMenu factory;
-        const auto& presets = factoryPresets();
-        for (int i = 0; i < (int) presets.size(); ++i) factory.addItem (10 + i, presets[(size_t) i].name);
-        menu.addSubMenu ("Factory presets", factory);
-        menu.addSeparator();
-        menu.addItem (3, "Undo parameter changes", historyIndex > 0);
-        menu.addItem (4, "Redo parameter changes", historyIndex + 1 < historyStates.size());
-        auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
-            [safe] (int choice)
-            {
-                if (safe == nullptr || choice == 0) return;
-                if (choice == 1 || choice == 2) safe->choosePreset (choice == 1);
-                else if (choice == 3 || choice == 4) safe->moveHistory (choice == 3 ? -1 : 1);
-                else if (choice >= 10 && safe->processor.applyFactoryPreset (choice - 10)) safe->commitHistory();
-            });
-    };
+    presetButton.setTooltip ("Choose, save, import, or export presets");
+    presetButton.onClick = [this] { showPresetMenu(); };
     consolePage.addAndMakeVisible (presetButton);
 
     resetButton.setButtonText ("Reset...");
@@ -3859,30 +3750,13 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     processingHeader.setComponentID ("sound-controls-disclosure");
     consolePage.addAndMakeVisible (processingHeader);
     processingHeader.setToggleState (false, juce::dontSendNotification);
-    chainOverview.setComponentID ("simple-chain-overview");
+    chainOverview.setComponentID ("chain-overview");
     consolePage.addAndMakeVisible (chainOverview);
     chainOverview.onSelect = [this] (int index)
     {
         selectModule (index);
         revealPanel (processingHeader, 170);
     };
-    soundModeButton.setComponentID ("sound-mode-toggle");
-    soundModeButton.setClickingTogglesState (false);
-    soundModeButton.fill = kControl;
-    soundModeButton.border = kCardBorder;
-    soundModeButton.textColour = kTextSoft;
-    soundModeButton.radius = 9.0f;
-    soundModeButton.fontSize = 12.0f;
-    soundModeButton.setWantsKeyboardFocus (true);
-    soundModeButton.onClick = [this]
-    {
-        const bool showAdvanced = ! processingHeader.getToggleState();
-        processingHeader.setToggleState (showAdvanced, juce::dontSendNotification);
-        updatePanelVisibility();
-        resized();
-        if (showAdvanced) revealPanel (processingHeader, 170);
-    };
-    consolePage.addAndMakeVisible (soundModeButton);
     analysisHeader.onClick = [this]
     {
         setAnalysisExpanded (analysisHeader.getToggleState());
@@ -3908,15 +3782,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consolePage.addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
     consolePage.addChildComponent (effectsChain);
-    effectsChain.onSelect = [this] (int index)
-    {
-        if (! showingSuperstar) { selectModule (index); return; }
-        if (index < 0 || index >= moduleCount) return;
-        const auto* name = moduleNames[(size_t) index];
-        auto panel = std::make_unique<ModulePanel> (processor, name, descriptionForGroup (name));
-        panel->setSize (500, panel->getMinimumHeight());
-        juce::CallOutBox::launchAsynchronously (std::move (panel), effectsChain.getScreenBounds(), nullptr);
-    };
+    effectsChain.onSelect = [this] (int index) { selectModule (index); };
     consolePage.addAndMakeVisible (footer);
 
     for (auto* g : chainGroups)
@@ -3929,47 +3795,22 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     effectsChain.setSelected (selectedModule);
     updatePanelVisibility();
 
-    if (p.supportsSuperstar())
+    presetStatus.setComponentID ("active-preset-status");
+    consolePage.addAndMakeVisible (presetStatus);
+
+    if (p.supportsStandalone())
     {
         shortcutsButton.setComponentID ("keyboard-shortcuts");
         shortcutsButton.setButtonText ("Keyboard shortcuts");
-        shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing TurdPolish and Superstar.");
+        shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing TurdPolish, and switching presets.");
         shortcutsButton.setWantsKeyboardFocus (true);
         shortcutsButton.fill = kInset;
         shortcutsButton.border = kCardBorder;
         shortcutsButton.fontSize = 11.5f;
         shortcutsButton.onClick = [this] { processor.showShortcutMenu (shortcutsButton); };
         consolePage.addAndMakeVisible (shortcutsButton);
-
-        superstarButton.setButtonText ("I'm a Superstar");
-        superstarButton.setClickingTogglesState (true);
-        superstarButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        superstarButton.onClick = [this]
-        {
-            processor.setSuperstarEnabled (superstarButton.getToggleState());
-            updateSuperstarView();
-        };
-        superstarButton.setEnabled (false);
-        consolePage.addAndMakeVisible (superstarButton);
-
-        superstarMix.setTitle ("Superstar Dry/Wet");
-        superstarMix.setSliderStyle (juce::Slider::LinearHorizontal);
-        superstarMix.setRange (0.0, 100.0, 1.0);
-        superstarMix.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 32);
-        superstarMix.setWantsKeyboardFocus (true);
-        superstarMix.setTextValueSuffix ("%");
-        superstarMix.setColour (juce::Slider::trackColourId, superstarAccent);
-        superstarMix.setColour (juce::Slider::backgroundColourId, superstarBorder);
-        superstarMix.setColour (juce::Slider::thumbColourId, superstarText);
-        superstarMix.setColour (juce::Slider::textBoxTextColourId, superstarText);
-        superstarMix.setColour (juce::Slider::textBoxBackgroundColourId, superstarBackground);
-        superstarMix.setColour (juce::Slider::textBoxOutlineColourId, superstarBorder);
-        superstarMix.setTooltip ("Blend your microphone with the Superstar sound.");
-        superstarMix.setValue (100.0 * p.getSuperstarMix(), juce::dontSendNotification);
-        superstarMix.onValueChange = [this] { processor.setSuperstarMix ((float) superstarMix.getValue() * 0.01f); };
-        addChildComponent (superstarMix);
-        updateSuperstarView();
     }
+    updatePresetView();
 
     calModal.onReady  = [this] { startStepCountdown(); };
     calModal.onSkip   = [this] { skipCurrentStep(); };
@@ -3986,7 +3827,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     // take): pick the state back up so the timer finishes the flow.
     if (processor.isCalRecording() || processor.isCalibrationStartPending() || processor.isAnalysisReady())
     {
-        calPhase = CalPhase::recording;
+        setCalibrationPhase (CalPhase::recording);
         calTake = processor.getActiveCalibrationTake();
         calWaitTicks = 0;
         showGuidedRecording();
@@ -3995,7 +3836,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     }
     else if (processor.isCalibrationAnalysisRunning() || processor.hasPendingCalibrationResult())
     {
-        calPhase = CalPhase::analyzing;
+        setCalibrationPhase (CalPhase::analyzing);
         GuidedPrompt gp;
         gp.stage = GuidedPrompt::analyzing;
         gp.step = "ANALYZING TAKES";
@@ -4022,6 +3863,9 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
 TurdPolishAudioProcessorEditor::~TurdPolishAudioProcessorEditor()
 {
+    // Recording and analysis have processor-owned guards. Clear the editor-only
+    // prep/countdown/loud-choice lock when this view is closed.
+    processor.setGuidedCalibrationUiBusy (false);
     if (quickTestCaptureActive)
         processor.requestSessionStop();
     updateCheckTarget->editor = nullptr;
@@ -4242,14 +4086,13 @@ void TurdPolishAudioProcessorEditor::moveHistory (int direction)
 
 void TurdPolishAudioProcessorEditor::choosePreset (bool save)
 {
-    auto directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                         .getChildFile ("TurdPolish").getChildFile ("Presets");
+    auto directory = turdpolish::userPresetDirectory();
     if (save) directory.createDirectory();
-    if (! directory.isDirectory())
-        directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    auto initial = save ? directory.getChildFile ("My TurdPolish.turdpolish") : directory;
+    if (! directory.isDirectory()) directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    const auto safeStem = juce::File::createLegalFileName (processor.getActivePresetName());
+    auto initial = save ? directory.getChildFile (safeStem + ".turdpolish") : directory;
     presetChooser = std::make_unique<juce::FileChooser> (
-        save ? "Save TurdPolish preset" : "Load TurdPolish preset", initial, "*.turdpolish");
+        save ? "Export preset for sharing" : "Import shared preset", initial, "*.turdpolish");
     auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     const int chooserFlags = save ? (juce::FileBrowserComponent::saveMode
                                | juce::FileBrowserComponent::warnAboutOverwriting)
@@ -4264,20 +4107,43 @@ void TurdPolishAudioProcessorEditor::choosePreset (bool save)
         if (save)
         {
             if (! file.hasFileExtension ("turdpolish")) file = file.withFileExtension ("turdpolish");
-            auto xml = safe->processor.createPresetXml();
+            auto xml = safe->processor.createPresetXml (safe->processor.getActivePresetName(), false);
             if (xml == nullptr || ! xml->writeTo (file))
-                error = "Could not save the preset.";
+                error = "Could not export the preset.";
         }
         else
         {
             auto xml = file.getSize() <= 1024 * 1024 ? juce::parseXML (file) : nullptr;
-            if (xml == nullptr) error = "The preset could not be read.";
-            else if (! safe->processor.restorePresetXml (*xml, error) && error.isEmpty())
-                error = "Could not load the preset.";
-            else if (error.isEmpty())
+            if (xml == nullptr || ! xml->hasTagName ("TurdPolishPreset"))
+                error = "The preset could not be read.";
+            else
             {
-                safe->analyzer.setResult (safe->processor.getLatestResult());
-                safe->analyzer.refreshReference();
+                auto destination = file;
+                const auto folder = turdpolish::userPresetDirectory();
+                if (! file.isAChildOf (folder))
+                {
+                    folder.createDirectory();
+                    auto stem = juce::File::createLegalFileName (file.getFileNameWithoutExtension());
+                    destination = folder.getChildFile (stem + ".turdpolish");
+                    int suffix = 2;
+                    while (destination.existsAsFile())
+                        destination = folder.getChildFile (stem + " (" + juce::String (suffix++) + ").turdpolish");
+                    if (! file.copyFileTo (destination))
+                        error = "Could not add the preset to your preset pool.";
+                }
+                if (error.isEmpty() && ! safe->processor.applyUserPresetFile (destination, error))
+                {
+                    if (destination != file) destination.deleteFile();
+                    if (error.isEmpty()) error = "Could not load the preset.";
+                }
+                if (error.isEmpty())
+                {
+                    safe->commitHistory();
+                    safe->analyzer.setResult (safe->processor.getLatestResult());
+                    safe->analyzer.refreshReference();
+                    safe->chainOverview.refresh();
+                    safe->updatePresetView();
+                }
             }
         }
         if (error.isNotEmpty())
@@ -4285,10 +4151,148 @@ void TurdPolishAudioProcessorEditor::choosePreset (bool save)
                 "TurdPolish Presets", error);
         else
         {
-            safe->presetButton.setButtonText (save ? "Saved" : "Loaded");
+            safe->presetButton.setButtonText (save ? "Exported" : "Imported");
             safe->presetFlashUntil = juce::Time::getMillisecondCounterHiRes() + 2200;
         }
     });
+}
+
+void TurdPolishAudioProcessorEditor::savePresetToLibrary()
+{
+    const auto defaultName = processor.getActivePresetName() == "Custom"
+        ? juce::String ("My preset") : processor.getActivePresetName() + " Copy";
+    auto* dialog = new juce::AlertWindow ("Save user preset", "Save the current settings as a new user preset.",
+                                          juce::MessageBoxIconType::NoIcon);
+    dialog->addTextEditor ("presetName", defaultName, "Preset name");
+    dialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
+    juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
+    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe, safeDialog] (int result)
+    {
+        if (safe == nullptr || safeDialog == nullptr || result != 1) return;
+        auto name = safeDialog->getTextEditorContents ("presetName").trim();
+        if (name.isEmpty()) return;
+        auto folder = turdpolish::userPresetDirectory();
+        if (! folder.createDirectory() && ! folder.isDirectory())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "Save user preset", "Could not create the user preset folder.");
+            return;
+        }
+        const auto stem = juce::File::createLegalFileName (name);
+        auto file = folder.getChildFile (stem + ".turdpolish");
+        int suffix = 2;
+        while (file.existsAsFile())
+            file = folder.getChildFile (stem + " (" + juce::String (suffix++) + ").turdpolish");
+        auto xml = safe->processor.createPresetXml (name, true);
+        if (xml == nullptr || ! xml->writeTo (file))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "Save user preset", "Could not save the user preset.");
+            return;
+        }
+        safe->processor.setActivePresetName (name, false, turdpolish::userPresetId (file));
+        safe->commitHistory();
+        safe->updatePresetView();
+        safe->presetButton.setButtonText ("Saved");
+        safe->presetFlashUntil = juce::Time::getMillisecondCounterHiRes() + 2200.0;
+    }), true);
+}
+
+void TurdPolishAudioProcessorEditor::deleteUserPreset (const juce::File& file)
+{
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
+        "Delete user preset", "Delete “" + file.getFileNameWithoutExtension() + "”? Factory presets cannot be deleted.",
+        "Delete", "Cancel", this, juce::ModalCallbackFunction::create ([safe, file] (int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            if (! file.deleteFile())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    "Delete user preset", "Could not delete the user preset file.");
+                return;
+            }
+            if (safe->processor.getActivePresetId() == turdpolish::userPresetId (file))
+                safe->processor.setActivePresetName ("Custom", false, "custom");
+            safe->updatePresetView();
+        }));
+}
+
+void TurdPolishAudioProcessorEditor::showPresetMenu()
+{
+    constexpr int applyFactoryBase = 100;
+    constexpr int applyUserBase = 200;
+    constexpr int deleteUserBase = 300;
+    constexpr int saveCurrent = 1, importPreset = 2, exportPreset = 3, undo = 4, redo = 5;
+    juce::PopupMenu menu, available, remove;
+    const auto currentId = processor.getActivePresetId();
+    const auto& factories = factoryPresets();
+    for (int i = 0; i < (int) factories.size(); ++i)
+        available.addItem (applyFactoryBase + i, factories[(size_t) i].name, true,
+                           currentId == turdpolish::factoryPresetId (i));
+    const auto userFiles = turdpolish::listUserPresetFiles();
+    if (! userFiles.empty()) available.addSeparator();
+    for (int i = 0; i < (int) userFiles.size(); ++i)
+    {
+        const auto label = userFiles[(size_t) i].getFileNameWithoutExtension();
+        available.addItem (applyUserBase + i, label, true,
+                           currentId == turdpolish::userPresetId (userFiles[(size_t) i]));
+        remove.addItem (deleteUserBase + i, label);
+    }
+    menu.addSubMenu ("Available presets", available);
+    menu.addItem (saveCurrent, "Save current as a new user preset...");
+    menu.addItem (importPreset, "Import shared preset...");
+    menu.addItem (exportPreset, "Export current preset for sharing...");
+    if (! userFiles.empty()) menu.addSubMenu ("Delete user preset", remove);
+    menu.addSeparator();
+    menu.addItem (undo, "Undo parameter changes", historyIndex > 0);
+    menu.addItem (redo, "Redo parameter changes", historyIndex + 1 < historyStates.size());
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
+        [safe, userFiles, applyFactoryBase, applyUserBase, deleteUserBase,
+         saveCurrent, importPreset, exportPreset, undo, redo] (int choice)
+        {
+            if (safe == nullptr || choice == 0) return;
+            if (choice == saveCurrent) safe->savePresetToLibrary();
+            else if (choice == importPreset) safe->choosePreset (false);
+            else if (choice == exportPreset) safe->choosePreset (true);
+            else if (choice == undo || choice == redo) safe->moveHistory (choice == undo ? -1 : 1);
+            else if (choice >= applyFactoryBase && choice < applyUserBase)
+            {
+                if (safe->processor.applyFactoryPreset (choice - applyFactoryBase))
+                {
+                    safe->commitHistory();
+                    safe->chainOverview.refresh();
+                    safe->updatePresetView();
+                }
+                else safe->showReferenceStatus ("Finish the current recording or setup before changing the preset.");
+            }
+            else if (choice >= applyUserBase && choice < deleteUserBase)
+            {
+                const int index = choice - applyUserBase;
+                if (juce::isPositiveAndBelow (index, (int) userFiles.size()))
+                {
+                    juce::String error;
+                    if (safe->processor.applyUserPresetFile (userFiles[(size_t) index], error))
+                    {
+                        safe->commitHistory();
+                        safe->chainOverview.refresh();
+                        safe->analyzer.setResult (safe->processor.getLatestResult());
+                        safe->updatePresetView();
+                    }
+                    else safe->showReferenceStatus (error.isNotEmpty() ? error
+                        : "Finish the current recording or setup before changing the preset.");
+                }
+            }
+            else if (choice >= deleteUserBase)
+            {
+                const int index = choice - deleteUserBase;
+                if (juce::isPositiveAndBelow (index, (int) userFiles.size()))
+                    safe->deleteUserPreset (userFiles[(size_t) index]);
+            }
+        });
 }
 
 void TurdPolishAudioProcessorEditor::selectModule (int index)
@@ -4410,7 +4414,7 @@ void TurdPolishAudioProcessorEditor::startGuidedCalibration()
 void TurdPolishAudioProcessorEditor::enterStepPrep (CalibrationTake take, const juce::String& errorMessage)
 {
     calTake = take;
-    calPhase = CalPhase::prep;
+    setCalibrationPhase (CalPhase::prep);
     calWaitTicks = 0;
     calCountdownEndMs = 0.0;
     calLastCountdownSec = 0;
@@ -4425,7 +4429,7 @@ void TurdPolishAudioProcessorEditor::startStepCountdown()
     if (calPhase != CalPhase::prep)
         return;
     calModalError.clear();
-    calPhase = CalPhase::countdown;
+    setCalibrationPhase (CalPhase::countdown);
     calCountdownEndMs = juce::Time::getMillisecondCounterHiRes() + kCalCountdownSeconds * 1000.0;
     calLastCountdownSec = (int) kCalCountdownSeconds;
     updateCalibrationModal();
@@ -4465,7 +4469,7 @@ void TurdPolishAudioProcessorEditor::cancelGuidedCalibration()
         return;
     if (calPhase == CalPhase::recording && (processor.isCalRecording() || processor.isCalibrationStartPending()))
         processor.requestCalibrationStop();
-    calPhase = CalPhase::idle;
+    setCalibrationPhase (CalPhase::idle);
     calWaitTicks = 0;
     calCountdownEndMs = 0.0;
     calModalError.clear();
@@ -4477,7 +4481,7 @@ void TurdPolishAudioProcessorEditor::cancelGuidedCalibration()
 void TurdPolishAudioProcessorEditor::beginCalibrationTake (CalibrationTake take)
 {
     calTake = take;
-    calPhase = CalPhase::recording;
+    setCalibrationPhase (CalPhase::recording);
     calWaitTicks = 0;
     calModalError.clear();
     analyzer.setFailureText ({});
@@ -4545,7 +4549,7 @@ void TurdPolishAudioProcessorEditor::updateCalibrationModal()
 
 void TurdPolishAudioProcessorEditor::enterLoudChoice()
 {
-    calPhase = CalPhase::loudChoice;
+    setCalibrationPhase (CalPhase::loudChoice);
     calWaitTicks = 0;
     analyzer.setFailureText ({});
     analyzer.setLoudButtonLabels (processor.hasCalibrationTake (CalibrationTake::loud) ? "Retake Loud" : "Capture Loud",
@@ -4598,7 +4602,7 @@ void TurdPolishAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
         analyzer.setFailureText ("Record the room noise and normal speech takes before calibrating.");
         return;
     }
-    calPhase = CalPhase::analyzing;
+    setCalibrationPhase (CalPhase::analyzing);
     calIsRecalibrate = reapplyReference;
     calWaitTicks = 0;
     calModalError.clear();
@@ -4612,7 +4616,7 @@ void TurdPolishAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
     updateCalibrationModal();
     if (! processor.startCalibrationAnalysis (reapplyReference))
     {
-        calPhase = CalPhase::idle;
+        setCalibrationPhase (CalPhase::idle);
         analyzer.setGuided (GuidedPrompt {});
         setCalibrateIdle();
         updateCalibrationModal();
@@ -4651,7 +4655,7 @@ juce::String mfui::calibrationCompletionFeedback (const turdpolish::CalibrationR
 void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
 {
     const bool reapply = processor.hasRetainedReference();
-    calPhase = CalPhase::idle;
+    setCalibrationPhase (CalPhase::idle);
     calIsRecalibrate = false;
     calWaitTicks = 0;
     calModalError.clear();
@@ -4818,7 +4822,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     referenceButton.setEnabled (referenceAvailable);
     referenceButton.setTooltip (referenceTip);
     referenceUnavailable.setTooltip (referenceTip);
-    referenceUnavailable.setVisible (! referenceAvailable && analysisHeader.getToggleState() && ! showingSuperstar);
+    referenceUnavailable.setVisible (! referenceAvailable && analysisHeader.getToggleState());
     sessionBar.setLoadEnabled (! calBusy && ! sourceBusy && ! referenceBusy);
     sessionBar.setQuickTestEnabled (! calBusy && ! sourceBusy && ! referenceBusy
                                     && ! processor.isSessionRecording() && ! processor.isSessionStartPending()
@@ -4827,21 +4831,12 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     resetButton.setEnabled (! sourceBusy);
     if (! calBusy) calibrateButton.setEnabled (! sourceBusy);
 
-    if (processor.supportsSuperstar())
-    {
-        const bool available = processor.canEnableSuperstar() && calPhase == CalPhase::idle
-                            && ! calBusy && ! referenceBusy && ! sourceBusy;
-        superstarButton.setEnabled (processor.isSuperstarEnabled() || available);
-        superstarButton.setTooltip (processor.canEnableSuperstar()
-            ? "Open Superstar and its creative effects."
-            : "Superstar is available in the standalone app.");
-        if (showingSuperstar != processor.isSuperstarEnabled()) updateSuperstarView();
-    }
+    updatePresetView();
     const bool hasTakes = processor.hasCalibrationTakesForAnalysis();
     recalibrateButton.setEnabled (hasTakes && ! calBusy
                                   && ! referenceBusy && ! sourceBusy
                                   && (calPhase == CalPhase::idle || calPhase == CalPhase::loudChoice));
-    const bool showRecalibrate = hasTakes && ! showingSuperstar;
+    const bool showRecalibrate = hasTakes;
     if (recalibrateButton.isVisible() != showRecalibrate)
     {
         recalibrateButton.setVisible (showRecalibrate);
@@ -4939,7 +4934,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
             }
             else
             {
-                calPhase = CalPhase::idle;
+                setCalibrationPhase (CalPhase::idle);
                 beginGuidedAnalysis (false);
             }
         }
@@ -4961,7 +4956,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         // previous editor instance): pick it up rather than showing idle.
         if (rec || processor.isCalibrationStartPending() || processor.isAnalysisReady())
         {
-            calPhase = CalPhase::recording;
+            setCalibrationPhase (CalPhase::recording);
             calTake = processor.getActiveCalibrationTake();
             calWaitTicks = 0;
             showGuidedRecording();
@@ -4970,7 +4965,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         }
         else if (processor.hasPendingCalibrationResult() && ! processor.isCalibrationAnalysisRunning())
         {
-            calPhase = CalPhase::analyzing;
+            setCalibrationPhase (CalPhase::analyzing);
             analyzer.setGuided (GuidedPrompt {});
             finishGuidedAnalysis();
         }
@@ -4988,24 +4983,14 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     }
 
     const float inDb = processor.getInputLevelDb();
-    if (showingSuperstar && isShowing())
-    {
-        const float elapsed = (float) juce::jlimit (0.0, 0.1, (now - superstarGlowFrameMs) * 0.001);
-        superstarGlowFrameMs = now;
-        const float level = std::isfinite (inDb) ? juce::jlimit (0.0f, 1.0f, (inDb + 44.0f) / 36.0f) : 0.0f;
-        const float time = level > superstarVoiceGlow ? 0.085f : 0.45f;
-        superstarVoiceGlow += (level - superstarVoiceGlow) * (1.0f - std::exp (-elapsed / time));
-        repaint();
-    }
     const float outDb = processor.getOutputLevelDb();
     const bool sessionPlaying = processor.isSessionPlaying();
-    const bool liveBypassed = ! processor.isSuperstarEnabled()
-        && apvts.getRawParameterValue (pid::liveBypass)->load() > 0.5f;
+    const bool liveBypassed = apvts.getRawParameterValue (pid::liveBypass)->load() > 0.5f;
     const float gr = (liveBypassed || sessionPlaying) ? 0.0f
         : processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb();
     meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
     meters.setInputGuidance (processor.isInputSilent() && ! sessionPlaying && ! micStatus.inputMuted,
-                             processor.supportsSuperstar());
+                             processor.supportsStandalone());
     chain.refreshEnabledStates();
     chainOverview.refresh();
     effectsChain.refreshEnabledStates();
@@ -5101,22 +5086,6 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     footer.setTexts (leftText, rightText, rc);
 }
 
-StandaloneShortcutTarget::SuperstarResult TurdPolishAudioProcessorEditor::toggleSuperstarFromShortcut()
-{
-    if (processor.isSuperstarEnabled())
-    {
-        processor.setSuperstarEnabled (false);
-        updateSuperstarView();
-        return SuperstarResult::disabled;
-    }
-    if (! processor.canEnableSuperstar()) return SuperstarResult::unavailable;
-    if (! superstarButton.isEnabled() || calPhase != CalPhase::idle || isCurrentlyBlockedByAnotherModalComponent())
-        return SuperstarResult::busy;
-    processor.setSuperstarEnabled (true);
-    updateSuperstarView();
-    return SuperstarResult::enabled;
-}
-
 void TurdPolishAudioProcessorEditor::updateMicStatus()
 {
     const auto status = processor.getStandaloneMicStatus();
@@ -5151,60 +5120,50 @@ void TurdPolishAudioProcessorEditor::updateMicStatus()
     resized();
 }
 
-void TurdPolishAudioProcessorEditor::updateSuperstarView()
+void TurdPolishAudioProcessorEditor::updatePresetView()
 {
-    showingSuperstar = processor.isSuperstarEnabled();
-    superstarGlowStartMs = superstarGlowFrameMs = juce::Time::getMillisecondCounterHiRes();
-    superstarVoiceGlow = 0.0f;
-    superstarButton.setToggleState (showingSuperstar, juce::dontSendNotification);
-    superstarButton.setButtonText (showingSuperstar ? "Back to speaking" : "I'm a Superstar");
-    superstarMix.setVisible (showingSuperstar);
-    if (showingSuperstar)
+    auto name = processor.getActivePresetName();
+    if (processor.isActivePresetModified()) name += kDot + "Modified";
+    const auto& apvts = processor.getAPVTS();
+    auto enabled = [&apvts] (const char* id)
     {
-        addAndMakeVisible (effectsChain);
-    }
-    else if (processor.supportsSuperstar())
-    {
-        effectsChain.setVisible (false);
-    }
-    juce::Component& controls = showingSuperstar ? static_cast<juce::Component&> (*this) : consolePage;
-    if (superstarButton.getParentComponent() != &controls)
-    {
-        controls.addAndMakeVisible (superstarButton);
-        if (muteMicAttachment != nullptr)
+        const auto* value = apvts.getRawParameterValue (id);
+        return value != nullptr && value->load() > 0.5f;
+    };
+    const std::pair<const char*, const char*> effects[] = {
+        { pid::gateEnabled, "Gate" }, { pid::nrEnabled, "Noise reduction" },
+        { pid::eqEnabled, "EQ" }, { pid::dynamicEqEnabled, "Dynamic EQ" },
+        { pid::compEnabled, "Compressor" }, { pid::deessEnabled, "De-esser" },
+        { pid::riderEnabled, "Gain rider" }, { pid::plosiveEnabled, "Plosive filter" },
+        { pid::clickEnabled, "De-click" }, { pid::clarityEnabled, "Clarity" },
+        { pid::echoEnabled, "Room echo reduction" }, { pid::pitchEnabled, "Pitch correction" },
+        { pid::fxEnabled, "Voice FX" }, { pid::reverbEnabled, "Reverb" },
+        { pid::singingEnabled, "Singing effect" }, { pid::limiterEnabled, "Limiter" }
+    };
+    juce::String active;
+    for (const auto& effect : effects)
+        if (enabled (effect.first))
         {
-            controls.addAndMakeVisible (muteMicButton);
-            controls.addAndMakeVisible (micStatusLabel);
+            if (active.isNotEmpty()) active += kDot;
+            active += effect.second;
         }
-    }
+    presetStatus.setStatus (name, active);
     muteMicButton.setVisible (muteMicAttachment != nullptr);
-    micCheckButton.setVisible (! showingSuperstar && muteMicAttachment != nullptr);
-    shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
-    for (auto* button : { &helpButton, &presetButton, &calibrateButton })
-        button->setVisible (! showingSuperstar);
-    recalibrateButton.setVisible (! showingSuperstar && processor.hasCalibrationTakesForAnalysis());
-    consoleViewport.setVisible (! showingSuperstar);
-    updatePanelVisibility();
-    resized();
-    repaint();
+    micCheckButton.setVisible (muteMicAttachment != nullptr);
+    if (processor.supportsStandalone()) shortcutsButton.setVisible (true);
 }
 
 void TurdPolishAudioProcessorEditor::updatePanelVisibility()
 {
-    const bool showAnalysis = ! showingSuperstar && analysisHeader.getToggleState();
-    const bool showProcessing = ! showingSuperstar && processingHeader.getToggleState();
-    soundModeButton.setVisible (! showingSuperstar);
-    soundModeButton.setButtonText (showProcessing ? "Simple" : "Advanced");
-    soundModeButton.setTooltip (showProcessing
-        ? "Show the simple signal-chain overview."
-        : "Show detailed controls for the selected processor.");
+    const bool showAnalysis = analysisHeader.getToggleState();
+    const bool showProcessing = processingHeader.getToggleState();
     analyzer.setVisible (showAnalysis);
     referenceButton.setVisible (showAnalysis);
     referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
-    resetButton.setVisible (! showingSuperstar);
+    resetButton.setVisible (true);
     chain.setVisible (showProcessing);
-    chainOverview.setVisible (! showingSuperstar && ! showProcessing);
-    if (! processor.supportsSuperstar()) effectsChain.setVisible (showProcessing);
+    chainOverview.setVisible (! showProcessing);
+    effectsChain.setVisible (showProcessing);
     for (int i = 0; i < (int) modules.size(); ++i)
         modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
 }
@@ -5228,55 +5187,6 @@ void TurdPolishAudioProcessorEditor::revealPanel (const DisclosureButton& header
 
 void TurdPolishAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    if (showingSuperstar)
-    {
-        const auto seconds = (superstarGlowFrameMs - superstarGlowStartMs) * 0.001;
-        const float breath = (float) (0.5 - 0.5 * std::cos (seconds * juce::MathConstants<double>::twoPi / 4.8));
-        const float glow = 0.18f + 0.12f * breath + 0.52f * superstarVoiceGlow;
-        drawSuperstarBackdrop (g, getLocalBounds().toFloat(), glow);
-
-        const auto card = superstarCardBounds (getLocalBounds()).toFloat();
-        const auto centre = juce::Point<float> (card.getCentreX(), card.getY() + 104.0f);
-        constexpr float radius = 24.0f;
-        g.setColour (superstarPanel);
-        g.fillRoundedRectangle (card, radius);
-        g.setGradientFill (juce::ColourGradient (superstarAccent.withAlpha (0.17f + 0.20f * glow), centre,
-                                                  superstarAccent.withAlpha (0.0f), centre.translated (170.0f, 0.0f), true));
-        g.fillRoundedRectangle (card, radius);
-        g.setColour (superstarBorder.interpolatedWith (kAccentLight, 0.24f * glow));
-        g.drawRoundedRectangle (card.reduced (0.5f), radius, 1.0f);
-
-        for (int ring = 0; ring < 3; ++ring)
-        {
-            const float size = 94.0f + 20.0f * (float) ring + 10.0f * superstarVoiceGlow;
-            g.setColour (superstarAccent.withAlpha ((0.19f + 0.31f * glow) / (1.0f + 0.65f * (float) ring)));
-            g.drawEllipse (juce::Rectangle<float> (size, size).withCentre (centre), 1.0f);
-        }
-        drawSuperstarStar (g, centre, 31.0f + 3.0f * superstarVoiceGlow);
-
-        g.setColour (superstarText);
-        drawCentredInk (g, uiFont (39.0f, true), "I'm a Superstar", card.withTrimmedTop (184.0f).withHeight (50.0f));
-        g.setColour (kTextSoft);
-        drawCentredInk (g, uiFont (13.0f), "Saturation, vocal doubling and ducked delay",
-                        card.withTrimmedTop (237.0f).withHeight (28.0f));
-
-        const auto bounds = superstarMix.getBounds().toFloat();
-        const auto mixPanel = bounds.expanded (15.0f, 0.0f).withTrimmedTop (-29.0f).withTrimmedBottom (-25.0f);
-        g.setColour (kInset);
-        g.fillRoundedRectangle (mixPanel, 16.0f);
-        g.setColour (kInsetBorder);
-        g.drawRoundedRectangle (mixPanel.reduced (0.5f), 16.0f, 1.0f);
-        g.setColour (superstarText);
-        drawCentredInk (g, uiFont (12.0f, true), "Dry/Wet", bounds.withY (bounds.getY() - 23.0f).withHeight (20.0f),
-                        juce::Justification::centredLeft);
-        const auto labels = bounds.withY (bounds.getBottom()).withHeight (16.0f).withTrimmedRight (82.0f);
-        g.setColour (kTextDim);
-        drawCentredInk (g, uiFont (10.0f), "Original voice", labels, juce::Justification::centredLeft);
-        drawCentredInk (g, uiFont (10.0f), "Full effect", labels, juce::Justification::centredRight);
-
-        return;
-    }
-
     g.fillAll (kBg);
 }
 
@@ -5328,14 +5238,14 @@ void TurdPolishAudioProcessorEditor::resized()
     const auto window = getLocalBounds();
     calModal.setBounds (window);
 
-    constexpr int sessionHeight = 120, analyzerHeight = 370, meterHeight = 58, bannerHeight = 66;
+    constexpr int sessionHeight = 120, analyzerHeight = 370, meterHeight = 58, bannerHeight = 58;
     constexpr int gap = 10, sectionHeight = 44, bottomPadding = 8, footerHeight = 34;
     const int headerHeight = muteMicAttachment != nullptr ? 120 : 98;
-    const bool hasBanner = processor.supportsSuperstar();
+    constexpr bool hasBanner = true;
     const bool showAnalysis = analysisHeader.getToggleState();
     const bool showProcessing = processingHeader.getToggleState() && ! modules.empty();
     const int processorHeight = showProcessing ? modules[(size_t) selectedModule]->getMinimumHeight() : 0;
-    const int effectsHeight = showProcessing && ! processor.supportsSuperstar() ? 130 : 0;
+    const int effectsHeight = showProcessing ? 130 : 0;
     const int minimumHeight = headerHeight + meterHeight + sessionHeight + 2 * sectionHeight + 4 * gap
                             + (hasBanner ? bannerHeight + gap : 0)
                             + (! showProcessing ? ChainOverview::preferredHeight : 0)
@@ -5343,37 +5253,25 @@ void TurdPolishAudioProcessorEditor::resized()
                             + bottomPadding + footerHeight;
     const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
 
-    if (! showingSuperstar)
-    {
-        const int scrollY = consoleViewport.getViewPositionY();
-        const int gutter = pageHeight > window.getHeight() ? consoleViewport.getScrollBarThickness() : 0;
-        consoleViewport.setBounds (window);
-        consolePage.setSize (juce::jmax (0, window.getWidth() - gutter), pageHeight);
-        consoleViewport.setViewPosition (0, juce::jlimit (0, pageHeight - window.getHeight(), scrollY));
-    }
+    const int scrollY = consoleViewport.getViewPositionY();
+    const int gutter = pageHeight > window.getHeight() ? consoleViewport.getScrollBarThickness() : 0;
+    consoleViewport.setBounds (window);
+    consolePage.setSize (juce::jmax (0, window.getWidth() - gutter), pageHeight);
+    consoleViewport.setViewPosition (0, juce::jlimit (0, pageHeight - window.getHeight(), scrollY));
 
-    auto area = showingSuperstar ? window : consolePage.getLocalBounds();
+    auto area = consolePage.getLocalBounds();
     const int width = area.getWidth();
 
     // header buttons
     const int topY = 21, btnH = 39;
-    const int micRowY = showingSuperstar ? 24 : 70;
+    const int micRowY = 70;
     muteMicButton.setBounds (24, micRowY, micStatus.action.isEmpty() ? 104 : 180, 28);
     shortcutsButton.setBounds (width - 180, micRowY, 156, 28);
     micCheckButton.setBounds (shortcutsButton.getX() - 98, micRowY, 88, 28);
-    const int statusRight = showingSuperstar ? width - 24
-        : micCheckButton.isVisible() ? micCheckButton.getX() - 10 : shortcutsButton.getX() - 10;
+    const int statusRight = micCheckButton.isVisible() ? micCheckButton.getX() - 10
+        : shortcutsButton.isVisible() ? shortcutsButton.getX() - 10 : width - 24;
     micStatusLabel.setBounds (muteMicButton.getRight() + 12, micRowY,
                               juce::jmax (0, statusRight - muteMicButton.getRight() - 12), 28);
-    if (showingSuperstar)
-    {
-        const auto card = superstarCardBounds (window);
-        superstarMix.setBounds (card.reduced (48, 0).withY (card.getY() + 310).withHeight (38));
-        superstarButton.setBounds (card.getCentreX() - 106, card.getBottom() + 18, 212, 43);
-        effectsChain.setBounds (card.getX(), card.getBottom() + 68, card.getWidth(), 120);
-        return;
-    }
-
     int right = width - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;
@@ -5396,7 +5294,7 @@ void TurdPolishAudioProcessorEditor::resized()
 
     if (hasBanner)
     {
-        superstarButton.setBounds (area.removeFromTop (bannerHeight));
+        presetStatus.setBounds (area.removeFromTop (bannerHeight));
         area.removeFromTop (gap);
     }
 
@@ -5415,8 +5313,6 @@ void TurdPolishAudioProcessorEditor::resized()
     auto processingRow = area.removeFromTop (sectionHeight);
     area.removeFromTop (gap);
     resetButton.setBounds (processingRow.removeFromRight (84));
-    processingRow.removeFromRight (gap);
-    soundModeButton.setBounds (processingRow.removeFromRight (88));
     processingRow.removeFromRight (gap);
     if (showProcessing)
     {

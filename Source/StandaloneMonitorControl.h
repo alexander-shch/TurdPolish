@@ -30,11 +30,3 @@ public:
     virtual void setMicStatusHandlers (std::function<StandaloneMicStatus()> read,
                                        std::function<void (juce::Component&)> recover) = 0;
 };
-
-class StandaloneShortcutTarget
-{
-public:
-    enum class SuperstarResult { enabled, disabled, unavailable, busy };
-    virtual ~StandaloneShortcutTarget() = default;
-    virtual SuperstarResult toggleSuperstarFromShortcut() = 0;
-};

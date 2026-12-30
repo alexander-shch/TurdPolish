@@ -10,6 +10,7 @@ TurdPolish uses C++17, JUCE and CMake. The JUCE source is pinned in `third_party
 - `Source/Calibration.*` analyzes captures and proposes settings.
 - `Source/ReferenceMatch.h` and `Source/ReferenceOverlay.h` implement reference fitting and the parameter overlay.
 - `Source/Parameters.h` defines the host parameters.
+- `Source/FactoryPresets.h` defines the protected factory preset settings. `Source/PresetCatalog.h` locates saved user preset files.
 - `Tests/` contains DSP, processor and integration tests.
 
 ## Build and test
@@ -30,7 +31,7 @@ Outputs:
 Tests:
 ```powershell
 .\build\Release\TurdPolishTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, legacy + guided (3-take) calibration analysis, reference fixtures, standalone routing
-.\build\Release\TurdPolishProcessorTest.exe    # processor flow, guided takes + per-take retake + Recalibrate, async calibration/refresh/save, retained-reference re-apply, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, per-take rejection/cancel/failure, UI snapshots + guided UI walk (JUCE_MODAL_LOOPS_PERMITTED=1 on this target only)
+.\build\Release\TurdPolishProcessorTest.exe    # processor flow, guided calibration, preset pool and sharing, quick-switch retention, retained-reference re-apply, state, A/B, sessions, routing and editor snapshots
 .\build\Release\TurdPolishIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav as three guided takes (noise slices + 21.5..29.5 s speech + loud 21.5..26.5 s) -> session -> WAV export -> Before/After audition + level match
 ```
 

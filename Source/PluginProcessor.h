@@ -44,8 +44,12 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override
     {
-        return rawValue (turdpolish::pid::reverbEnabled) > 0.5f && rawValue (turdpolish::pid::reverbMix) > 0.0f
-            ? turdpolish::RoomReverb::tailSeconds : 0.0;
+        const bool hasReverbTail = rawValue (turdpolish::pid::reverbEnabled) > 0.5f
+                                && rawValue (turdpolish::pid::reverbMix) > 0.0f;
+        const bool hasSingingTail = rawValue (turdpolish::pid::singingEnabled) > 0.5f
+                                 && rawValue (turdpolish::pid::singingMix) > 0.0f;
+        return hasReverbTail || hasSingingTail
+            ? juce::jmax (turdpolish::RoomReverb::tailSeconds, turdpolish::Superstar::tailSeconds) : 0.0;
     }
 
     int getNumPrograms() override { return 1; }
@@ -57,10 +61,19 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // User presets include the complete plugin state, including the learned noise profile.
-    std::unique_ptr<juce::XmlElement> createPresetXml();
+    // Local presets keep calibration state. Exported community presets can omit it.
+    std::unique_ptr<juce::XmlElement> createPresetXml (const juce::String& presetName = {},
+                                                       bool includeProfiles = true);
     bool restorePresetXml (const juce::XmlElement&, juce::String& error);
     bool applyFactoryPreset (int index);
+    bool applyUserPresetFile (const juce::File&, juce::String& error);
+    bool applyPresetId (const juce::String& id, juce::String& error);
+    bool applyNextPinnedPreset (const juce::String& first, const juce::String& second,
+                                juce::String& error);
+    juce::String getActivePresetName() const { return activePresetName; }
+    juce::String getActivePresetId() const { return activePresetId; }
+    bool isActivePresetModified() const noexcept { return activePresetModified.load (std::memory_order_acquire); }
+    void setActivePresetName (juce::String name, bool modified = false, juce::String id = {});
     void resetToDefaults(); // Message thread. Keeps the calibrated noise profile.
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
@@ -135,16 +148,12 @@ public:
         if (micRecoveryHandler) micRecoveryHandler (anchor);
     }
 
-    bool supportsSuperstar() const noexcept;
-    bool canEnableSuperstar() const noexcept;
-    bool isSuperstarEnabled() const noexcept { return superstarEnabled.load(); }
-    void setSuperstarEnabled (bool enabled);
-    float getSuperstarMix() const noexcept { return superstarMix.load(); }
-    float getOfflineSuperstarMix() const noexcept
-    {
-        return supportsSuperstar() && superstarEnabled.load() ? superstarMix.load() : -1.0f;
-    }
-    void setSuperstarMix (float mix) noexcept;
+    enum class SoundChoice : int { natural, smallRoom, singing, custom };
+    bool supportsStandalone() const noexcept;
+    bool applySound (SoundChoice sound);
+    bool applyNextPinnedSound (SoundChoice first, SoundChoice second);
+    SoundChoice getSoundChoice() const noexcept;
+    void setGuidedCalibrationUiBusy (bool busy) noexcept { guidedCalibrationUiBusy.store (busy, std::memory_order_release); }
 
     // ---- calibration API (message thread) ----
     // Guided calibration records independent takes: room noise (open mic), normal speech
@@ -341,6 +350,7 @@ private:
         const char* id = nullptr;
         std::atomic<float>* value = nullptr;
         float fallback = 0, minimum = 0, maximum = 1;
+        turdpolish::SoundParameter* soundParameter = nullptr;
     };
     std::array<RawParameter, 192> rawParameters {};
     int rawParameterCount = 0;
@@ -349,7 +359,10 @@ private:
         for (int i = 0; i < rawParameterCount; ++i)
             if (rawParameters[i].id == id || std::strcmp (rawParameters[i].id, id) == 0)
             {
-                const float v = rawParameters[i].value->load (std::memory_order_relaxed);
+                const auto& parameter = rawParameters[i];
+                const float v = parameter.soundParameter != nullptr
+                    ? parameter.soundParameter->convertFrom0to1 (parameter.soundParameter->getValue())
+                    : parameter.value->load (std::memory_order_relaxed);
                 return std::isfinite (v) ? std::min (rawParameters[i].maximum, std::max (rawParameters[i].minimum, v))
                                         : rawParameters[i].fallback;
             }
@@ -412,6 +425,16 @@ private:
     std::shared_ptr<AnalysisJob> analysisJob;
     std::atomic<unsigned long long> calibrationGeneration { 0 };
     std::atomic<unsigned long long> parameterRevision { 0 };
+    // Low bit marks a Sound transaction in progress. The remaining bits identify
+    // the transaction, allowing audio to detect a switch during a parameter read.
+    std::atomic<uint64_t> soundUpdateSequence { 0 };
+    std::atomic<int> soundUpdateMode { 0 };
+    std::atomic<bool> guidedCalibrationUiBusy { false };
+    juce::String activePresetName { "Custom" };
+    juce::String activePresetId { "custom" };
+    std::atomic<bool> activePresetModified { false };
+    std::atomic<bool> activePresetKnown { false };
+    std::atomic<bool> applyingPreset { false };
 
     // Background session re-render (parameter edits) and WAV save; shared with detached threads.
     struct SessionRefreshJob
@@ -438,8 +461,7 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     turdpolish::Superstar superstar;
-    std::atomic<bool> superstarEnabled { false };
-    std::atomic<float> superstarMix { 0.55f };
+    turdpolish::Superstar matchedSuperstar;
     std::function<bool (bool)> localMonitorHandler;
     std::function<bool (bool)> sessionPreviewHandler;
     SessionPreviewBlockHandler sessionPreviewBlockHandler;

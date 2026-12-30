@@ -16,6 +16,8 @@
 #include "SessionPreviewQueue.h"
 #include "StandalonePreferences.h"
 #include "Parameters.h"
+#include "FactoryPresets.h"
+#include "PresetCatalog.h"
 
 namespace
 {
@@ -247,7 +249,9 @@ private:
 class TurdPolishTray final : public WindowsTrayIcon
 {
 public:
-    std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute, toggleSuperstar;
+    std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute;
+    std::function<void (juce::String, juce::String)> switchPinnedPresets;
+    std::function<juce::String()> getCurrentPresetName;
     std::function<void()> saveSettings;
 
     TurdPolishTray ()
@@ -262,7 +266,8 @@ public:
                 focusForMenu();
                 showWindow();
             }
-            if (id == shortcuts[2].registration && toggleSuperstar) toggleSuperstar();
+            if (id == shortcuts[2].registration && switchPinnedPresets)
+                switchPinnedPresets (presetPins[0], presetPins[1]);
         };
     }
 
@@ -274,6 +279,19 @@ public:
     void initialiseShortcuts (juce::PropertySet* userSettings)
     {
         settings = userSettings;
+        if (settings != nullptr)
+        {
+            const auto legacyId = [] (int sound)
+            {
+                const int factory = sound == 1 ? 1 : sound == 2 ? 4 : 3;
+                return turdpolish::factoryPresetId (factory);
+            };
+            presetPins[0] = settings->getValue ("presetSwitchFirst",
+                legacyId (settings->getIntValue ("soundSwitchFirst", 0)));
+            presetPins[1] = settings->getValue ("presetSwitchSecond",
+                legacyId (settings->getIntValue ("soundSwitchSecond", 2)));
+            if (presetPins[0] == presetPins[1]) presetPins[1] = turdpolish::factoryPresetId (4);
+        }
         for (size_t i = 0; i < shortcuts.size(); ++i)
         {
             auto& shortcut = shortcuts[i];
@@ -296,6 +314,7 @@ public:
 
 private:
     static constexpr int firstShortcutItem = 20;
+    static constexpr int firstPresetPinItem = 30;
     struct Shortcut
     {
         const char* name;
@@ -307,6 +326,23 @@ private:
     static bool isShortcutKey (UINT key)
     {
         return (key >= VK_F1 && key <= VK_F11) || (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9');
+    }
+
+    static juce::String presetDisplayName (const juce::String& id)
+    {
+        if (id.startsWith ("factory:"))
+        {
+            const int index = id.substring (8).getIntValue();
+            if (juce::isPositiveAndBelow (index, (int) turdpolish::factoryPresets().size()))
+                return turdpolish::factoryPresets()[(size_t) index].name;
+        }
+        else if (id.startsWith ("user:"))
+        {
+            const juce::File file (id.substring (5));
+            return file.existsAsFile() ? file.getFileNameWithoutExtension()
+                                       : "Missing user preset";
+        }
+        return "Preset unavailable";
     }
 
     static juce::String keyName (UINT key)
@@ -377,6 +413,11 @@ private:
             if (shortcut.key != 0 && shortcut.registration == 0) label += ", unavailable";
             menu.addItem (firstShortcutItem + (int) i, label + ")");
         }
+        menu.addSeparator();
+        const auto active = getCurrentPresetName ? getCurrentPresetName() : juce::String ("Unknown");
+        menu.addItem (29, "Current preset: " + active, false);
+        menu.addItem (firstPresetPinItem, "First preset: " + presetDisplayName (presetPins[0]));
+        menu.addItem (firstPresetPinItem + 1, "Second preset: " + presetDisplayName (presetPins[1]));
         return menu;
     }
 
@@ -384,12 +425,58 @@ private:
     {
         const int index = choice - firstShortcutItem;
         if (juce::isPositiveAndBelow (index, (int) shortcuts.size())) editShortcut ((size_t) index);
+        else if (choice == firstPresetPinItem || choice == firstPresetPinItem + 1)
+            editPresetPin ((size_t) (choice - firstPresetPinItem));
+    }
+
+    void editPresetPin (size_t index)
+    {
+        constexpr int factoryBase = 400, userBase = 500;
+        juce::PopupMenu menu;
+        std::vector<std::pair<int, juce::String>> choices;
+        menu.addSectionHeader ("Factory presets");
+        const auto& factories = turdpolish::factoryPresets();
+        for (int i = 0; i < (int) factories.size(); ++i)
+        {
+            const auto id = turdpolish::factoryPresetId (i);
+            menu.addItem (factoryBase + i, factories[(size_t) i].name, true, presetPins[index] == id);
+            choices.emplace_back (factoryBase + i, id);
+        }
+        const auto files = turdpolish::listUserPresetFiles();
+        if (! files.empty()) menu.addSectionHeader ("User presets");
+        for (int i = 0; i < (int) files.size(); ++i)
+        {
+            const auto id = turdpolish::userPresetId (files[(size_t) i]);
+            menu.addItem (userBase + i, files[(size_t) i].getFileNameWithoutExtension(), true,
+                          presetPins[index] == id);
+            choices.emplace_back (userBase + i, id);
+        }
+        juce::WeakReference<TurdPolishTray> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options(), [safe, index, choices] (int choice)
+        {
+            if (safe == nullptr) return;
+            const auto found = std::find_if (choices.begin(), choices.end(), [choice] (const auto& item)
+                { return item.first == choice; });
+            if (found == choices.end()) return;
+            if (safe->presetPins[1 - index] == found->second)
+                safe->presetPins[1 - index] = safe->presetPins[index];
+            safe->presetPins[index] = found->second;
+            if (safe->settings != nullptr)
+            {
+                safe->settings->setValue (index == 0 ? "presetSwitchFirst" : "presetSwitchSecond", safe->presetPins[index]);
+                safe->settings->setValue (index == 0 ? "presetSwitchSecond" : "presetSwitchFirst", safe->presetPins[1 - index]);
+            }
+            if (safe->saveSettings) safe->saveSettings();
+        });
     }
 
     void showMenu ()
     {
         focusForMenu ();
         juce::PopupMenu menu;
+        const auto activePreset = getCurrentPresetName ? getCurrentPresetName() : juce::String ("Unknown");
+        menu.addItem (8, "Current preset: " + activePreset, false);
+        menu.addSeparator();
         menu.addItem (1, "Show TurdPolish");
         menu.addItem (2, "Virtual microphone setup...");
         menu.addItem (3, "Audio settings...");
@@ -457,8 +544,10 @@ private:
     std::array<Shortcut, 3> shortcuts {{
         { "Mute or unmute mic", "hotkeyMute", VK_F9 },
         { "Show TurdPolish", "hotkeyShow", VK_F10 },
-        { "Toggle Superstar", "hotkeySuperstar", VK_F11 }
+        { "Switch Preset", "hotkeySuperstar", VK_F11 }
     }};
+    std::array<juce::String, 2> presetPins {{ turdpolish::factoryPresetId (3),
+                                              turdpolish::factoryPresetId (4) }};
     juce::PropertySet* settings = nullptr;
     JUCE_DECLARE_WEAK_REFERENCEABLE (TurdPolishTray)
 };
@@ -711,7 +800,17 @@ public:
         tray->quit = [this] { systemRequestedQuit(); };
         tray->saveSettings = [this] { appProperties.saveIfNeeded(); };
         tray->toggleMute = [this] { toggleLiveMic(); };
-        tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
+        tray->switchPinnedPresets = [this] (juce::String first, juce::String second)
+            { switchPinnedPresets (first, second); };
+        tray->getCurrentPresetName = [this]
+        {
+            if (window == nullptr || window->getAudioProcessor() == nullptr) return juce::String ("Unknown");
+            auto* p = dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor());
+            if (p == nullptr) return juce::String ("Unknown");
+            auto name = p->getActivePresetName();
+            if (p->isActivePresetModified()) name += " · Modified";
+            return name;
+        };
         if (! smokeTest) tray->initialiseShortcuts (settings);
         attachProcessorHandlers();
         if (! smokeTest)
@@ -1032,19 +1131,16 @@ private:
         }
     }
 
-    void toggleSuperstarMode ()
+    void switchPinnedPresets (const juce::String& first, const juce::String& second)
     {
         if (window == nullptr || window->getAudioProcessor() == nullptr) return;
-        auto* target = dynamic_cast<StandaloneShortcutTarget*> (window->getAudioProcessor()->getActiveEditor());
-        if (target == nullptr) return;
-        const auto result = target->toggleSuperstarFromShortcut();
-        using Result = StandaloneShortcutTarget::SuperstarResult;
-        if (result == Result::unavailable)
-            tray->showInfoBubble ("TurdPolish", "Superstar is available in the Windows standalone app.");
-        else if (result == Result::busy)
-            tray->showInfoBubble ("TurdPolish", "Finish the current task before switching to Superstar.");
+        auto* targetProcessor = dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor());
+        if (targetProcessor == nullptr || ! targetProcessor->supportsStandalone()) return;
+        juce::String error;
+        if (! targetProcessor->applyNextPinnedPreset (first, second, error))
+            tray->showInfoBubble ("TurdPolish", error.isNotEmpty() ? error : "Could not switch presets.");
         else if (! window->isVisible())
-            tray->showInfoBubble ("TurdPolish", result == Result::enabled ? "Superstar is on" : "Speaking mode restored");
+            tray->showInfoBubble ("TurdPolish", "Preset switched to " + targetProcessor->getActivePresetName());
     }
 
     void renameVirtualMicrophone ()
@@ -1186,6 +1282,22 @@ private:
         if (settings == nullptr || p == nullptr) return false;
         auto xml = turdpolish::MicProfiles (*settings).load (mic);
         if (xml == nullptr) return false;
+        const bool legacyProfile = xml->getIntAttribute ("soundVersion", 0) < 1;
+        if (legacyProfile)
+        {
+            // Migrate the stored state before replaceState makes it live. The
+            // restore path marks explicit presets current, so post-load edits
+            // would briefly activate the old effect chain and sound mode.
+            if (auto* savedState = xml->getFirstChildElement())
+            {
+                for (auto* id : { turdpolish::pid::pitchEnabled, turdpolish::pid::fxEnabled,
+                                  turdpolish::pid::reverbEnabled, turdpolish::pid::singingEnabled })
+                    if (auto* parameter = savedState->getChildByAttribute ("id", id))
+                        parameter->setAttribute ("value", 0.0);
+                savedState->setAttribute ("soundVersion", 1);
+            }
+            xml->setAttribute ("soundVersion", 1);
+        }
         auto& state = p->getAPVTS();
         const float monitor = state.getRawParameterValue (turdpolish::pid::monitorEnabled)->load();
         const float before = state.getRawParameterValue (turdpolish::pid::compareDry)->load();

@@ -4,6 +4,7 @@
 #include <juce_core/juce_core.h>
 #include <cstring>
 #include "ModuleOrder.h"
+#include "SoundParameter.h"
 
 namespace turdpolish
 {
@@ -48,6 +49,8 @@ inline constexpr const char* limiterCeiling = "limiterCeiling";
 inline constexpr const char* reverbEnabled = "reverbEnabled";
 inline constexpr const char* reverbSize = "reverbSize";
 inline constexpr const char* reverbMix = "reverbMix";
+inline constexpr const char* singingEnabled = "singingEnabled";
+inline constexpr const char* singingMix = "singingMix";
 inline constexpr const char* calSeconds = "calSeconds";
 inline constexpr const char* compareDry = "compareDry";
 inline constexpr const char* compareMatch = "compareMatch";
@@ -170,6 +173,7 @@ inline const std::vector<ParamInfo>& getParamTable()
         { pid::pitchScale, "Scale", 0, 2, 0, 1, "", "Pitch Correction" },
         { pid::fxMode, "Effect", 0, 4, 0, 1, "", "Voice FX" },
         { pid::fxAmount, "Mix", 0, 1, .5f, .01f, "", "Voice FX" },
+        { pid::singingMix, "Singing Mix", 0, 1, .55f, .01f, "", "Voice FX" },
         { pid::chainOrder, "Processor order", 0, 5, 0, 1, "", "Global" },
     };
     return table;
@@ -178,16 +182,27 @@ inline const std::vector<ParamInfo>& getParamTable()
 inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-    auto addFloat = [&] (const char* id, const char* name, float mn, float mx, float def, float step, const char* unit)
+    auto add = [&] (std::unique_ptr<juce::RangedAudioParameter> parameter)
+    {
+        const auto& id = parameter->paramID;
+        if (id == pid::fxEnabled || id == pid::reverbEnabled || id == pid::reverbSize
+            || id == pid::reverbMix || id == pid::singingEnabled || id == pid::singingMix)
+            params.push_back (std::make_unique<SoundParameter> (std::move (parameter)));
+        else
+            params.push_back (std::move (parameter));
+    };
+    auto addFloat = [&] (const char* id, const char* name, float mn, float mx, float def, float step,
+                        const char* unit, int versionHint = 1)
     {
         juce::NormalisableRange<float> range (mn, mx, step);
         juce::AudioParameterFloatAttributes attrs;
         attrs = attrs.withLabel (unit);
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, range, def, attrs));
+        add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { id, versionHint }, name, range, def, attrs));
     };
-    auto addBool = [&] (const char* id, const char* name, bool def)
+    auto addBool = [&] (const char* id, const char* name, bool def, int versionHint = 1)
     {
-        params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def));
+        add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, versionHint }, name, def));
     };
 
     addFloat (pid::inputGain, "Input Trim", -24.0f, 24.0f, 0.0f, 0.1f, "dB");
@@ -285,6 +300,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         addFloat (modulePositionIds[(size_t) i], (juce::String (moduleNames[(size_t) i]) + " Position").toRawUTF8(),
                   0, moduleCount - 1, (float) defaultModulePositions[(size_t) i], 1, "");
     addBool (pid::liveBypass, "Live Processing Bypass", false);
+    addBool (pid::singingEnabled, "Singing Effect Enabled", false, 2);
+    addFloat (pid::singingMix, "Singing Effect Mix", 0.0f, 1.0f, 0.55f, 0.01f, "", 2);
     return { params.begin(), params.end() };
 }
 

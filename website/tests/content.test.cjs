@@ -26,17 +26,19 @@ test('all local image references and module tabs have matching assets', () => {
   assert.deepEqual(Object.values(modules).map(module => module.title).sort(), appNames.sort());
 });
 
-test('Superstar documents the effects and links to its section', () => {
-  assert.match(html, /href="#superstar"/);
-  assert.match(html, /id="superstar"/);
-  const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="superstar"'));
-  const superstar = html.slice(html.indexOf('id="superstar"'), html.indexOf('id="how-it-works"'));
+test('preset sharing and creative effects describe the shared processing chain', () => {
+  assert.match(html, /href="#presets-and-effects"/);
+  assert.match(html, /id="presets-and-effects"/);
+  const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="presets-and-effects"'));
+  const presets = html.slice(html.indexOf('id="presets-and-effects"'), html.indexOf('id="how-it-works"'));
   for (const key of ['pitch', 'voice-fx', 'reverb']) {
     assert.doesNotMatch(chain, new RegExp(`data-module="${key}"`));
-    assert.match(superstar, new RegExp(`aria-controls="effect-panel"[^>]*data-module="${key}"`));
+    assert.match(presets, new RegExp(`aria-controls="effect-panel"[^>]*data-module="${key}"`));
   }
   assert.match(chain, /data-module="limiter"/);
-  assert.doesNotMatch(superstar, /data-module="limiter"/);
+  assert.match(presets, /factory and user presets share one pool/i);
+  assert.match(presets, /learned noise and Reference Match profiles remain local/i);
+  assert.doesNotMatch(html, /Superstar|I'm a Superstar/);
 });
 
 test('every processor tab opens its own capture and supports keyboard navigation', () => {
@@ -83,7 +85,7 @@ test('mobile processor picker covers the processing chain in groups', () => {
 });
 
 test('product captures have the expected dimensions', () => {
-  const heights = { standalone: 700, superstar: 660, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
+  const heights = { standalone: 700, presets: 660, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
     eq: 560, 'dynamic-eq': 560, compressor: 560, 'de-esser': 560, 'gain-rider': 560, clarity: 560,
     'room-echo': 560, pitch: 500, 'voice-fx': 500, reverb: 500, limiter: 560 };
   for (const [name, height] of Object.entries(heights)) {

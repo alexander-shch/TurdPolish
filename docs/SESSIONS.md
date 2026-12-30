@@ -32,7 +32,7 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
   `Pipeline` used by the live chain, aligned by the chain latency); 6 ms edge fades keep
   both sides click-free. The waveform envelope is computed from the same concatenated
   session. **Recalibrate** rebuilds and reinstalls this session from the stored takes without
-  recording. The takes live in processor memory only (not in state/presets) and are cleared
+  recording. The raw takes live in processor memory only (not in state/preset files) and are cleared
   by state load, sample-rate change, **Reset**, or a new full **Calibrate** run. The
   processor's record API (`requestSessionStart/Stop` + `finalizeSession`, up to 60 s) remains
   for host/automation use and tests.

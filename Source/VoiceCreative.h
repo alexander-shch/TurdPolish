@@ -172,45 +172,61 @@ public:
         hp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 300 / sr));
         radioLp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 3400 / sr));
         radioHp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 350 / sr));
+        mix.reset (sr, .035);
         reset();
     }
-    void reset() noexcept { low = bass = radioLow = radioBass = {}; pos = 0; phase = 0; }
+    void reset() noexcept
+    {
+        low = bass = radioLow = radioBass = {};
+        pos = 0;
+        phase = 0;
+        lastMode = 0;
+        mix.setCurrentAndTargetValue (0.0f);
+    }
     void copyStateFrom (const VoiceFx& other) noexcept
     {
         if (echo.size() == other.echo.size()) std::copy (other.echo.begin(), other.echo.end(), echo.begin());
         low = other.low; bass = other.bass; radioLow = other.radioLow; radioBass = other.radioBass;
         pos = other.pos; phase = other.phase;
+        lastMode = other.lastMode;
+        mix = other.mix;
     }
     void process (juce::AudioBuffer<float>& b, int samples, int mode, float amount)
     {
-        if (mode == 0 || amount <= 0 || echo.empty()) return;
+        if (echo.empty()) return;
+        mode = juce::jlimit (0, 4, mode);
+        if (mode > 0) lastMode = mode;
+        mix.setTargetValue (mode > 0 ? clampf (amount, 0.0f, 1.0f) : 0.0f);
+        if (lastMode == 0 || (! mix.isSmoothing() && mix.getCurrentValue() <= 0.0f)) return;
+        const int activeMode = lastMode;
         const int length = (int) echo.size();
         for (int n = 0; n < samples; ++n)
         {
             const float osc = (float) std::sin (phase);
-            phase += 2 * juce::MathConstants<double>::pi * (mode == 3 ? 70.0 : 43.0) / sr;
+            phase += 2 * juce::MathConstants<double>::pi * (activeMode == 3 ? 70.0 : 43.0) / sr;
             if (phase >= 2 * juce::MathConstants<double>::pi) phase -= 2 * juce::MathConstants<double>::pi;
+            const float mixAmount = mix.getNextValue();
             for (int c = 0; c < std::min (2, b.getNumChannels()); ++c)
             {
                 const auto ch = (size_t) c;
                 const float x = b.getSample (c, n);
                 low[ch] += lp * (x - low[ch]); bass[ch] += hp * (x - bass[ch]);
                 float wet = x;
-                if (mode == 1)
+                if (activeMode == 1)
                 {
                     radioLow[ch] += radioLp * (x - radioLow[ch]);
                     radioBass[ch] += radioHp * (radioLow[ch] - radioBass[ch]);
                     wet = .8f * std::tanh (3.2f * (radioLow[ch] - radioBass[ch]));
                 }
-                if (mode == 2) wet = low[ch] - bass[ch];
-                if (mode == 3) wet = x * (.25f + .75f * osc);
-                if (mode == 4)
+                if (activeMode == 2) wet = low[ch] - bass[ch];
+                if (activeMode == 3) wet = x * (.25f + .75f * osc);
+                if (activeMode == 4)
                 {
                     const auto& delayed = echo[(size_t) ((pos - (int) (sr * .085) + length) % length)];
                     wet = std::tanh (1.4f * (x + .25f * bass[ch])) * .75f + .28f * delayed[ch];
                 }
                 echo[(size_t) pos][ch] = x;
-                b.setSample (c, n, x + clampf (amount, 0, 1) * (wet - x));
+                b.setSample (c, n, x + mixAmount * (wet - x));
             }
             if (++pos == length) pos = 0;
         }
@@ -221,5 +237,7 @@ private:
     int pos = 0;
     std::array<float, 2> low {}, bass {}, radioLow {}, radioBass {};
     std::vector<std::array<float, 2>> echo;
+    juce::SmoothedValue<float> mix;
+    int lastMode = 0;
 };
 } // namespace turdpolish

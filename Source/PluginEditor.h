@@ -137,10 +137,17 @@ private:
     juce::String collapsedSummary;
 };
 
-class SuperstarButton : public juce::TextButton
+class PresetStatusCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
-    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    void setStatus (juce::String name, juce::String effects);
+    void paint (juce::Graphics&) override;
+    juce::String getPresetNameForTesting() const { return presetName; }
+    juce::String getActiveEffectsForTesting() const { return activeEffects; }
+
+private:
+    juce::String presetName { "Custom" };
+    juce::String activeEffects { "No effects active" };
 };
 
 //==============================================================================
@@ -423,6 +430,8 @@ private:
 
     juce::ToggleButton enableButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> enableAttach;
+    juce::ToggleButton singingEnableButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> singingEnableAttach;
     std::vector<std::unique_ptr<Control>> controls;
 };
 
@@ -487,7 +496,6 @@ private:
 
 //==============================================================================
 class TurdPolishAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                     public StandaloneShortcutTarget,
                                      private juce::Timer
 {
 public:
@@ -496,8 +504,6 @@ public:
 
     void paint (juce::Graphics& g) override;
     void resized() override;
-    SuperstarResult toggleSuperstarFromShortcut() override;
-
     /** Switches the right-hand processor panel and highlights the chain row. */
     void selectModule (int index);
 
@@ -509,6 +515,8 @@ private:
     void confirmReset();
     void resetAllParameters();
     void choosePreset (bool save);
+    void savePresetToLibrary();
+    void deleteUserPreset (const juce::File& file);
     std::vector<float> captureHistory() const;
     void pollHistory (double now);
     void commitHistory();
@@ -527,6 +535,11 @@ private:
     void enterLoudChoice();
     void handleGuidedAction (int action);
     void beginGuidedAnalysis (bool reapplyReference);
+    void setCalibrationPhase (CalPhase phase)
+    {
+        calPhase = phase;
+        processor.setGuidedCalibrationUiBusy (phase != CalPhase::idle);
+    }
     void finishGuidedAnalysis();
     void failCalibrationTake (const juce::String& message, bool toLoudChoice);
     void showGuidedRecording();
@@ -535,7 +548,8 @@ private:
     void setCalibrateRecording();
     void setCalibrateLoudChoice();
     void setCalibrateAnalyzing();
-    void updateSuperstarView();
+    void updatePresetView();
+    void showPresetMenu();
     void updatePanelVisibility();
     void setAnalysisExpanded (bool expanded);
     void revealPanel (const DisclosureButton&, int belowHeader);
@@ -562,17 +576,12 @@ private:
     ConsolePage consolePage { *this };
     juce::Viewport consoleViewport { "TurdPolish controls" };
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
-    ConsoleButton soundModeButton;
     ConsoleButton muteMicButton, micCheckButton, shortcutsButton;
     juce::Label micStatusLabel;
     StandaloneMicStatus micStatus;
     double nextMicStatusRefresh = 0.0;
     std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
-    SuperstarButton superstarButton;
-    ConsoleSlider superstarMix;
-    bool showingSuperstar = false;
-    double superstarGlowStartMs = 0.0, superstarGlowFrameMs = 0.0;
-    float superstarVoiceGlow = 0.0f;
+    PresetStatusCard presetStatus;
     std::unique_ptr<juce::FileChooser> presetChooser;
     double presetFlashUntil = 0.0;
     // The pointer is read and written only on the message thread.

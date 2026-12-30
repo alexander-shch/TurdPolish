@@ -100,13 +100,15 @@ check whether the game or another app is playing the virtual microphone back.
 Share the game window with audio disabled for a quick confirmation of the
 stream path. Keep Discord voice connected during these checks.
 
-## I'm a Superstar
+## Presets and quick switching
 
-Turn on **I'm a Superstar** for a warmer
-singing sound with saturation, vocal doubling and an echo that gets quieter
-while you sing. **Dry/Wet** blends your speaking sound with the singing preset.
-Superstar works with or without mic calibration.
-Turn it off to return to your speaking controls and settings.
+The **Presets** menu lists the five factory presets and your saved presets in one pool. Factory presets cannot be deleted. **Save current as a new user preset** creates a separate preset file under `Documents/TurdPolish/Presets`. Local preset files can include learned noise and Reference Match profiles.
+
+Use **Import shared preset** to add another user's `.turdpolish` file to your pool. Shared files carry processing settings only. Import keeps your learned noise and Reference Match profiles. **Export current preset for sharing** creates a settings-only file that you can send to someone else.
+
+The current preset card shows the active preset and enabled effects. Manual changes add **Modified** after the preset name. The tray menu also shows the current preset.
+
+By default, **Ctrl+Alt+F11** toggles between **Clean speech** and **Singing**. Open **Keyboard shortcuts** from the app header or tray menu to choose either preset slot. Each slot can use a factory preset or a saved user preset. The pair is saved in app settings. If the active preset is outside the pair, the next press selects the first preset.
 
 ## Rename the microphone in Windows
 
@@ -129,7 +131,7 @@ effect on routing.
 | --- | --- |
 | Mute or unmute the live mic | Ctrl+Alt+F9 |
 | Show the TurdPolish window | Ctrl+Alt+F10 |
-| Turn Superstar on or off | Ctrl+Alt+F11 |
+| Switch between two selected presets | Ctrl+Alt+F11 |
 
 - Right-click the tray icon and open **App settings** to choose whether TurdPolish
   starts when you sign in and whether its close button minimises it to the tray.
@@ -141,4 +143,5 @@ effect on routing.
 - Right-click the icon for audio settings, virtual microphone setup and **Exit TurdPolish**.
   Exit fully before installing an update.
 - Settings are saved when the window is hidden or the app exits. Use **Presets** to
-  save and load named processing settings.
+  apply factory or user presets, save a new user preset, import or export a share file,
+  and delete user presets.

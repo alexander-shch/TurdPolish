@@ -1,21 +1,17 @@
 # TurdPolish
 
-TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, dynamic EQ, compressor, de-esser, gain rider and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
+TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, speech cleanup, visual EQ, dynamics, optional pitch correction, voice effects, reverb, a singing layer and a limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording. Factory and user presets share one pool, with import and export for sharing processing settings.
 
 ## Screenshots
 
-![TurdPolish standalone with live meters, session playback, and collapsible analysis and sound controls](docs/screenshots/standalone.png)
+![TurdPolish with the active preset and effects summary above the Sound controls disclosure](docs/screenshots/standalone.png)
 
 <details>
-<summary>Analyzer, Superstar mode, and processor screenshots</summary>
+<summary>Analyzer and processor screenshots</summary>
 
 ### Analyze & compare
 
 ![Expanded analyzer showing Before and After controls, gate and compressor traces, and captured calibration readings](docs/screenshots/analyze-and-compare.png)
-
-### I'm a Superstar singing mode
-
-![Superstar mode with its singing effects blend slider](docs/screenshots/superstar.png)
 
 ### Gate with lookahead
 
@@ -61,6 +57,7 @@ TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a s
 ## Documentation
 
 - [Interface reference](docs/INTERFACE_REFERENCE.md)
+- [Preset pool and sound controls](docs/sound-controls-and-presets-plan.md)
 - [Calibration and reference tuning](docs/CALIBRATION.md)
 - [Sessions and A/B comparison](docs/SESSIONS.md)
 - [Processing architecture and limitations](docs/ARCHITECTURE.md)

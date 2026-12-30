@@ -8,6 +8,8 @@ namespace turdpolish
 class Superstar
 {
 public:
+    static constexpr double tailSeconds = 2.0;
+
     void prepare (double sampleRate)
     {
         sr = sampleRate;
@@ -73,6 +75,28 @@ public:
         }
     }
 
+    void copyStateFrom (const Superstar& other)
+    {
+        if (history.size() != other.history.size()) return;
+        history = other.history;
+        tone = other.tone;
+        echoTone = other.echoTone;
+        phase = other.phase;
+        envelope = other.envelope;
+        write = other.write;
+        filled = other.filled;
+        blend = other.blend;
+    }
+
+    void reset() noexcept
+    {
+        write = filled = 0;
+        envelope = 0.0f;
+        tone = echoTone = {};
+        phase = 0.0;
+        blend.setCurrentAndTargetValue (0.0f);
+    }
+
 private:
     struct Frame { std::array<float, 2> voice {}, echo {}; };
 
@@ -92,15 +116,6 @@ private:
         };
         const float a = read (offset);
         return a + (delay - (float) offset) * (read (offset + 1) - a);
-    }
-
-    void reset() noexcept
-    {
-        write = filled = 0;
-        envelope = 0.0f;
-        tone = echoTone = {};
-        phase = 0.0;
-        blend.setCurrentAndTargetValue (0.0f);
     }
 
     std::vector<Frame> history;

@@ -915,48 +915,72 @@ public:
 
     void prepare (double sampleRate)
     {
-        reverb.setParameters (makeParameters (25.0f, 0.0f));
         reverb.setSampleRate (sampleRate);
+        wetMix.reset (sampleRate, 0.05);
         reset();
     }
 
     void reset() noexcept
     {
         reverb.reset();
+        wetMix.setCurrentAndTargetValue (0.0f);
         active = false;
     }
 
     void process (juce::AudioBuffer<float>& buffer, int numSamples,
                   bool enabled, float size, float mix) noexcept
     {
-        if (! enabled || mix <= 0.0f)
-        {
-            if (active) reset();
+        const float targetMix = enabled ? juce::jlimit (0.0f, 1.0f, mix * 0.01f) : 0.0f;
+        wetMix.setTargetValue (targetMix);
+        if (! active && targetMix <= 0.0f)
             return;
-        }
 
         active = true;
-        reverb.setParameters (makeParameters (size, mix * 0.01f));
+        reverb.setParameters (makeParameters (size));
+        auto* left = buffer.getWritePointer (0);
         if (buffer.getNumChannels() == 1)
-            reverb.processMono (buffer.getWritePointer (0), numSamples);
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float dry = left[i];
+                float wet = dry;
+                reverb.processMono (&wet, 1);
+                left[i] = dry + wetMix.getNextValue() * (wet - dry);
+            }
+        }
         else
-            reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples);
+        {
+            auto* right = buffer.getWritePointer (1);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float dryLeft = left[i], dryRight = right[i];
+                float wetLeft = dryLeft, wetRight = dryRight;
+                reverb.processStereo (&wetLeft, &wetRight, 1);
+                const float amount = wetMix.getNextValue();
+                left[i] = dryLeft + amount * (wetLeft - dryLeft);
+                right[i] = dryRight + amount * (wetRight - dryRight);
+            }
+        }
+
+        if (! wetMix.isSmoothing() && wetMix.getTargetValue() <= 0.0f)
+            reset();
     }
 
 private:
-    static juce::Reverb::Parameters makeParameters (float size, float wet) noexcept
+    static juce::Reverb::Parameters makeParameters (float size) noexcept
     {
         juce::Reverb::Parameters params;
         params.roomSize = 0.05f + 0.004f * size;
         params.damping = 0.85f;
         params.width = 0.35f;
-        // JUCE scales the dry and wet gains internally by two and three respectively.
-        params.dryLevel = (1.0f - wet) * 0.5f;
-        params.wetLevel = wet / 3.0f;
+        // The output mix is applied with a smoothed dry/wet crossfade below.
+        params.dryLevel = 0.0f;
+        params.wetLevel = 1.0f / 3.0f;
         return params;
     }
 
     juce::Reverb reverb;
+    juce::SmoothedValue<float> wetMix;
     bool active = false;
 };
 

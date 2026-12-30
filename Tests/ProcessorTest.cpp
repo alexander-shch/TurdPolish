@@ -4,6 +4,7 @@
 #include "FactoryPresets.h"
 #include "SessionPreviewQueue.h"
 #include "StandalonePreferences.h"
+#include "PresetCatalog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -285,15 +286,21 @@ static int testFactoryPresetConsistency()
         check (clean->applyFactoryPreset (index) && dirty->applyFactoryPreset (index), "apply");
         check (std::abs (value (*dirty, pid::inputGain) - 4) < .01f
                && std::abs (value (*dirty, pid::gateThreshold) + 37) < .01f, "calibration settings retained");
+        const auto& preset = factoryPresets()[(size_t) index];
         check (value (*dirty, pid::compareDry) < .5f && value (*dirty, pid::compareMatch) < .5f
-               && value (*dirty, pid::limiterEnabled) > .5f && value (*dirty, pid::reverbEnabled) < .5f
+               && value (*dirty, pid::limiterEnabled) > .5f
+               && (value (*dirty, pid::reverbEnabled) > .5f) == preset.reverb
                && value (*dirty, pid::fxEnabled) < .5f && std::abs (value (*dirty, pid::outputGain)) < .01f,
                "old effects and listening state cleared, limiter enabled");
-        const auto& preset = factoryPresets()[(size_t) index];
         check (std::abs (value (*dirty, pid::compThreshold) - preset.compThreshold) < .01f
                && std::abs (value (*dirty, pid::eqGain[1]) - preset.lowMid) < .01f
                && (value (*dirty, pid::pitchEnabled) > .5f) == preset.pitch
-               && (value (*dirty, pid::riderEnabled) > .5f) == preset.rider, "preset values applied");
+               && (value (*dirty, pid::riderEnabled) > .5f) == preset.rider
+               && (value (*dirty, pid::singingEnabled) > .5f) == preset.singing
+               && std::abs (value (*dirty, pid::reverbSize) - preset.reverbSize) < .51f
+               && std::abs (value (*dirty, pid::reverbMix) - preset.reverbMix) < .051f
+               && std::abs (value (*dirty, pid::singingMix) - preset.singingMix) < .006f,
+               "preset values applied");
         auto xml = dirty->createPresetXml();
         juce::String error;
         check (xml && restored->restorePresetXml (*xml, error), "save and load");
@@ -331,6 +338,84 @@ static int testFactoryPresetConsistency()
         }
         check (consistent, "preset independent of previous processor settings");
     }
+    return failures;
+}
+
+static int testPresetPoolIdentityAndSharing()
+{
+    int failures = 0;
+    auto check = [&] (bool ok, const char* message)
+    {
+        if (! ok) { std::printf ("PRESET POOL FAILED: %s\n", message); ++failures; }
+    };
+
+    TurdPolishAudioProcessor creator, recipient;
+    std::array<float, 513> creatorNoise {}, recipientNoise {};
+    creatorNoise.fill (0.002f);
+    recipientNoise.fill (0.004f);
+    creator.setNoiseProfile (creatorNoise);
+    recipient.setNoiseProfile (recipientNoise);
+    ReferenceSettings creatorReference, recipientReference;
+    creatorReference.freq = { 180, 400, 2400, 8000 };
+    creatorReference.q = { 1, 1.1f, 1.2f, .8f };
+    creatorReference.gain = { 2, -3, 1, 0 };
+    recipientReference.freq = { 220, 520, 3100, 9000 };
+    recipientReference.q = { 1.2f, 1, .9f, .7f };
+    recipientReference.gain = { -1, 2, -2, 1 };
+    juce::String profileError;
+    check (creator.importReferenceProfile (referenceProfile::toJson (creatorReference), profileError)
+           && recipient.importReferenceProfile (referenceProfile::toJson (recipientReference), profileError),
+           "creator and recipient have local reference profiles");
+    const auto recipientReferenceBeforeImport = recipient.exportReferenceProfile();
+
+    check (creator.applyFactoryPreset (1), "factory preset applies");
+    check (creator.getActivePresetName() == "Streaming"
+           && creator.getActivePresetId() == turdpolish::factoryPresetId (1)
+           && ! creator.isActivePresetModified(), "factory identity starts clean");
+    auto* ratio = creator.getAPVTS().getParameter (pid::compRatio);
+    ratio->setValueNotifyingHost (ratio->convertTo0to1 (4.0f));
+    check (creator.isActivePresetModified(), "manual edit marks the active preset modified");
+
+    auto shareXml = creator.createPresetXml ("Community copy", false);
+    check (shareXml != nullptr && shareXml->getStringAttribute ("presetName") == "Community copy"
+           && shareXml->getFirstChildElement() != nullptr
+           && ! shareXml->getFirstChildElement()->hasAttribute ("noiseProfile")
+           && ! shareXml->getFirstChildElement()->hasAttribute ("referenceProfile")
+           && ! shareXml->getFirstChildElement()->hasAttribute ("calSummary")
+           && ! shareXml->getFirstChildElement()->hasAttribute ("calNoiseFloorDb")
+           && ! shareXml->getFirstChildElement()->hasAttribute ("calSpeechLevelDb")
+           && ! shareXml->getFirstChildElement()->hasAttribute ("calSnrDb"),
+           "community export omits local profiles");
+
+    const juce::File shareFile ("build/preset-pool-community-test.turdpolish");
+    shareFile.deleteFile();
+    check (shareXml != nullptr && shareXml->writeTo (shareFile), "community export file written");
+    juce::String error;
+    check (recipient.applyUserPresetFile (shareFile, error), "community preset imports");
+    check (recipient.hasSavedCalibration() && recipient.getActivePresetName() == "Community copy"
+           && recipient.getActivePresetId() == turdpolish::userPresetId (shareFile)
+           && recipient.exportReferenceProfile() == recipientReferenceBeforeImport
+           && ! recipient.isActivePresetModified(), "import keeps local profiles and tracks user identity");
+
+    const auto first = turdpolish::factoryPresetId (3);
+    const auto second = turdpolish::userPresetId (shareFile);
+    const bool toFactory = recipient.applyNextPinnedPreset (first, second, error)
+        && recipient.getActivePresetId() == first;
+    const bool toUser = recipient.applyNextPinnedPreset (first, second, error)
+        && recipient.getActivePresetId() == second;
+    check (toFactory && toUser, "quick switch toggles across factory and user entries");
+
+    const auto savedState = recipient.createPresetXml ("Local after calibration", true);
+    check (savedState != nullptr && savedState->getFirstChildElement()->hasAttribute ("noiseProfile"),
+           "local preset retains calibrated profile");
+    recipient.setGuidedCalibrationUiBusy (true);
+    const auto beforeId = recipient.getActivePresetId();
+    const bool blocked = ! recipient.applyNextPinnedPreset (first, second, error)
+        && recipient.getActivePresetId() == beforeId;
+    recipient.setGuidedCalibrationUiBusy (false);
+    check (blocked, "quick switching respects active calibration flow");
+
+    shareFile.deleteFile();
     return failures;
 }
 
@@ -447,22 +532,237 @@ static int testEffectCardRemoval()
     return ok ? 0 : 1;
 }
 
-static int testSuperstarPitch()
+static int testRoomReverbSwitchSmoothing()
+{
+    RoomReverb reverb;
+    reverb.prepare (48000.0);
+    juce::AudioBuffer<float> onset (2, 4800);
+    onset.clear();
+    onset.setSample (0, 0, 1.0f);
+    onset.setSample (1, 0, 1.0f);
+    reverb.process (onset, onset.getNumSamples(), true, 25.0f, 100.0f);
+
+    juce::AudioBuffer<float> release (2, 4800);
+    release.clear();
+    reverb.process (release, release.getNumSamples(), false, 25.0f, 100.0f);
+    float retainedTail = 0.0f;
+    for (int channel = 0; channel < release.getNumChannels(); ++channel)
+        for (int i = 0; i < 64; ++i)
+            retainedTail = std::max (retainedTail, std::abs (release.getSample (channel, i)));
+    const bool ok = retainedTail > 1.0e-5f;
+    std::printf ("ROOM reverb switch: smooth tail=%d (peak %.6f)\n", ok, retainedTail);
+    return ok ? 0 : 1;
+}
+
+static int testVoiceFxSwitchSmoothing()
+{
+    VoiceFx effects;
+    effects.prepare (48000.0);
+    juce::AudioBuffer<float> enabled (2, 512);
+    for (int i = 0; i < enabled.getNumSamples(); ++i)
+    {
+        enabled.setSample (0, i, 0.45f);
+        enabled.setSample (1, i, 0.45f);
+    }
+    effects.process (enabled, enabled.getNumSamples(), 1, 1.0f);
+
+    juce::AudioBuffer<float> disabling (2, 512);
+    for (int i = 0; i < disabling.getNumSamples(); ++i)
+    {
+        disabling.setSample (0, i, 0.45f);
+        disabling.setSample (1, i, 0.45f);
+    }
+    effects.process (disabling, disabling.getNumSamples(), 0, 1.0f);
+    float retainedEffect = 0.0f;
+    for (int channel = 0; channel < disabling.getNumChannels(); ++channel)
+        for (int i = 0; i < 128; ++i)
+            retainedEffect = std::max (retainedEffect, std::abs (disabling.getSample (channel, i) - 0.45f));
+    const bool ok = retainedEffect > 1.0e-4f;
+    std::printf ("VOICE FX switch: smooth release=%d (peak delta %.6f)\n", ok, retainedEffect);
+    return ok ? 0 : 1;
+}
+
+static int testOverlappingSoundAutomation()
+{
+   #if JUCE_WINDOWS
+    struct HostAutomationInjection final : juce::AudioProcessorParameter::Listener
+    {
+        juce::RangedAudioParameter& target;
+        bool returnToPreset = false;
+        bool injected = false;
+
+        HostAutomationInjection (juce::RangedAudioParameter& targetIn, bool returnToPresetIn)
+            : target (targetIn), returnToPreset (returnToPresetIn) {}
+
+        void parameterValueChanged (int, float) override
+        {
+            if (injected) return;
+            injected = true;
+            target.setValueNotifyingHost (target.convertTo0to1 (4.0f));
+            if (returnToPreset)
+                target.setValueNotifyingHost (target.convertTo0to1 (2.0f));
+        }
+
+        void parameterGestureChanged (int, bool) override {}
+    };
+
+    const auto run = [] (bool returnToPreset, bool early)
+    {
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        auto proc = std::make_unique<TurdPolishAudioProcessor>();
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        auto* singingMix = proc->getAPVTS().getParameter (pid::singingMix);
+        auto* reverbMix = proc->getAPVTS().getParameter (pid::reverbMix);
+        auto* fxEnabled = proc->getAPVTS().getParameter (pid::fxEnabled);
+        singingMix->setValueNotifyingHost (singingMix->convertTo0to1 (0.2f));
+        fxEnabled->setValueNotifyingHost (1.0f);
+        HostAutomationInjection injection { *reverbMix, returnToPreset };
+        auto* trigger = early ? fxEnabled : singingMix;
+        trigger->addListener (&injection);
+        const bool applied = proc->applySound (TurdPolishAudioProcessor::SoundChoice::smallRoom);
+        trigger->removeListener (&injection);
+        const float expectedMix = returnToPreset ? 2.0f : 4.0f;
+        const auto expectedSound = returnToPreset ? TurdPolishAudioProcessor::SoundChoice::smallRoom
+                                                  : TurdPolishAudioProcessor::SoundChoice::custom;
+        return applied && injection.injected
+            && std::abs (proc->getAPVTS().getRawParameterValue (pid::reverbMix)->load() - expectedMix) < 0.051f
+            && std::abs (proc->getDisplayedChainParams().reverbMix - expectedMix) < 0.051f
+            && proc->getSoundChoice() == expectedSound;
+    };
+
+    const bool hostValueWon = run (false, false);
+    const bool latestPresetValueWon = run (true, false);
+    const bool earlyHostValueWon = run (false, true);
+    const bool earlyPresetValueWon = run (true, true);
+    const bool ok = hostValueWon && latestPresetValueWon && earlyHostValueWon && earlyPresetValueWon;
+    std::printf ("SOUND overlapping host automation: late=%d late-return=%d early=%d early-return=%d\n",
+                 hostValueWon, latestPresetValueWon, earlyHostValueWon, earlyPresetValueWon);
+    return ok ? 0 : 1;
+   #else
+    return 0;
+   #endif
+}
+
+static int testSoundParameterRevisions()
+{
+    auto parameter = std::make_unique<SoundParameter> (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "testRoomMix", 1 }, "Room mix", juce::NormalisableRange<float> (0, 12, .1f), 5.0f));
+    const auto oldSwitch = parameter->snapshot();
+    parameter->setValueNotifyingHost (parameter->convertTo0to1 (4.0f));
+    const auto nextSwitch = parameter->snapshot();
+    parameter->setValueNotifyingHost (parameter->convertTo0to1 (2.0f));
+    const bool oldRejected = ! parameter->setSoundValueNotifyingHost (oldSwitch, parameter->convertTo0to1 (5.0f));
+    const bool nextRejected = ! parameter->setSoundValueNotifyingHost (nextSwitch, parameter->convertTo0to1 (4.0f));
+    // A delayed JUCE notification must not mutate the value or either operation's revision.
+    const auto finalRevision = parameter->snapshot();
+    parameter->sendValueChangedMessageToListeners (parameter->convertTo0to1 (4.0f));
+    const bool ok = oldRejected && nextRejected && finalRevision == parameter->snapshot()
+        && std::abs (parameter->convertFrom0to1 (parameter->getValue()) - 2.0f) < .051f;
+    std::printf ("SOUND write revisions and delayed notification: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+static int testDelayedSoundAutomationNotification()
+{
+    TurdPolishAudioProcessor processor;
+    using Sound = TurdPolishAudioProcessor::SoundChoice;
+    auto& state = processor.getAPVTS();
+    auto* effectEnabled = state.getParameter (pid::fxEnabled);
+    auto* roomMix = state.getParameter (pid::reverbMix);
+    effectEnabled->setValueNotifyingHost (1.0f);
+    juce::WaitableEvent startHostWrite, hostValueStored, deliverNotification;
+    std::atomic<bool> stored { false };
+    std::thread host ([&]
+    {
+        if (! startHostWrite.wait (5000)) return;
+        // Host wrappers set the parameter and deliver a listener notification
+        // separately. Delay that notification across a second Sound operation.
+        roomMix->setValue (roomMix->convertTo0to1 (4.0f));
+        stored.store (true);
+        hostValueStored.signal();
+        if (deliverNotification.wait (5000))
+            roomMix->sendValueChangedMessageToListeners (roomMix->convertTo0to1 (4.0f));
+    });
+    struct Trigger final : juce::AudioProcessorParameter::Listener
+    {
+        std::function<void()> run;
+        bool fired = false;
+        void parameterValueChanged (int, float) override
+        {
+            if (! fired) { fired = true; run(); }
+        }
+        void parameterGestureChanged (int, bool) override {}
+    } trigger;
+    trigger.run = [&] { startHostWrite.signal(); hostValueStored.wait (5000); };
+    effectEnabled->addListener (&trigger);
+    const bool first = processor.applySound (Sound::smallRoom);
+    effectEnabled->removeListener (&trigger);
+    const bool firstPreservedHost = first && stored.load()
+        && std::abs (processor.getDisplayedChainParams().reverbMix - 4.0f) < .051f;
+    const bool second = processor.applySound (Sound::singing);
+    deliverNotification.signal();
+    host.join();
+    const bool secondPreserved = second && processor.getSoundChoice() == Sound::singing
+        && std::abs (processor.getDisplayedChainParams().reverbMix - 2.0f) < .051f
+        && std::abs (state.getRawParameterValue (pid::reverbMix)->load() - 2.0f) < .051f;
+    const bool third = processor.applySound (Sound::smallRoom)
+        && processor.getSoundChoice() == Sound::smallRoom
+        && std::abs (processor.getDisplayedChainParams().reverbMix - 2.0f) < .051f;
+    const bool ok = firstPreservedHost && secondPreserved && third;
+    std::printf ("SOUND delayed host notification across switches: first=%d second=%d third=%d\n",
+                 firstPreservedHost, secondPreserved, third);
+    return ok ? 0 : 1;
+}
+
+static int testDefaultSoundDetection()
+{
+    TurdPolishAudioProcessor processor;
+    using Sound = TurdPolishAudioProcessor::SoundChoice;
+    bool ok = processor.getSoundChoice() == Sound::natural;
+    // Dormant settings from a legacy dry profile should still describe Natural.
+    auto& state = processor.getAPVTS();
+    for (auto item : { std::pair { pid::reverbMix, 9.0f }, std::pair { pid::reverbSize, 70.0f },
+                       std::pair { pid::singingMix, .2f } })
+    {
+        auto* parameter = state.getParameter (item.first);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (item.second));
+    }
+    ok = processor.getSoundChoice() == Sound::natural && ok;
+    ok = processor.applySound (Sound::smallRoom) && processor.getSoundChoice() == Sound::smallRoom && ok;
+    state.getParameter (pid::reverbMix)->setValueNotifyingHost (
+        state.getParameter (pid::reverbMix)->convertTo0to1 (4.0f));
+    ok = processor.getSoundChoice() == Sound::custom && ok;
+    std::printf ("SOUND fresh and dormant-settings detection: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+static int testSingingKeepsPitchInMainChain()
 {
    #if JUCE_WINDOWS
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     auto proc = std::make_unique<TurdPolishAudioProcessor>();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    proc->applySound (TurdPolishAudioProcessor::SoundChoice::natural);
     auto* pitch = proc->getAPVTS().getParameter (pid::pitchEnabled);
-    pitch->setValueNotifyingHost (1);
+    pitch->setValueNotifyingHost (0);
     proc->setPlayConfigDetails (2, 2, 48000, 256);
     proc->prepareToPlay (48000, 256);
     const int dryLatency = proc->getLatencySamples();
-    bool ok = proc->supportsSuperstar() && ! proc->getDisplayedChainParams().pitchEnabled;
-    proc->setSuperstarEnabled (true);
+    pitch->setValueNotifyingHost (1);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-    ok = ok && proc->getDisplayedChainParams().pitchEnabled
+    bool ok = proc->supportsStandalone() && proc->getDisplayedChainParams().pitchEnabled
         && proc->getLatencySamples() == dryLatency + PitchCorrector::latency (48000);
+    const int pitchLatency = proc->getLatencySamples();
+    proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (1.0f);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    ok = ok && proc->getDisplayedChainParams().pitchEnabled && proc->getLatencySamples() == pitchLatency;
+    const bool singingDetected = proc->getSoundChoice() == TurdPolishAudioProcessor::SoundChoice::singing;
+    proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (0.0f);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+    const bool naturalAfterUndo = proc->getSoundChoice() == TurdPolishAudioProcessor::SoundChoice::natural;
+    proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (1.0f);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+    ok = ok && singingDetected && naturalAfterUndo;
     auto enable = [&] (const char* id) { proc->getAPVTS().getParameter (id)->setValueNotifyingHost (1); };
     enable (pid::fxEnabled); enable (pid::reverbEnabled);
     proc->getAPVTS().getParameter (pid::fxMode)->setValueNotifyingHost (.25f);
@@ -478,7 +778,7 @@ static int testSuperstarPitch()
         juce::PNGImageFormat png;
         return stream.openedOk() && png.writeImageToStream (image, stream);
     };
-    ok = snapshot ("ui_superstar.png") && ok;
+    ok = snapshot ("ui_singing.png") && ok;
     auto siteSnapshot = [&] (const char* filename, juce::Rectangle<int> area)
     {
         if (! editor) return false;
@@ -489,10 +789,10 @@ static int testSuperstarPitch()
         juce::PNGImageFormat png;
         return stream.openedOk() && png.writeImageToStream (image, stream);
     };
-    ok = siteSnapshot ("ui_site_superstar.png", { 0, 200, 880, 660 }) && ok;
-    proc->setSuperstarEnabled (false);
+    ok = siteSnapshot ("ui_site_singing.png", { 0, 200, 880, 660 }) && ok;
+    proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (0.0f);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-    ok = ok && ! proc->getDisplayedChainParams().pitchEnabled && proc->getLatencySamples() == dryLatency
+    ok = ok && proc->getDisplayedChainParams().pitchEnabled && proc->getLatencySamples() == pitchLatency
         && proc->getAPVTS().getRawParameterValue (pid::pitchEnabled)->load() > .5f;
     if (editor)
     {
@@ -537,7 +837,7 @@ static int testSuperstarPitch()
             ok = siteSnapshot (item.file, { 0, sitePanelTop, 880, 560 }) && ok;
             enabled->setValueNotifyingHost (0);
         }
-        // Superstar opens these controls in a separate panel.
+        // The Singing effect shares the main chain with Pitch Correction and Voice FX.
         struct SiteEffect { Module id; const char* file; const char* description; };
         for (auto item : { SiteEffect { Module::pitch, "ui_site_pitch.png", "Corrects monophonic singing toward the selected scale. Enabled processing adds 40 ms of latency." },
                            SiteEffect { Module::voiceFx, "ui_site_voice-fx.png", "Choose a character effect and blend it with the original voice." },
@@ -555,7 +855,7 @@ static int testSuperstarPitch()
     }
     editor.reset();
     proc->releaseResources();
-    std::printf ("SUPERSTAR pitch activation and latency: %s\n", ok ? "ok" : "failed");
+    std::printf ("SINGING pitch activation and latency: %s\n", ok ? "ok" : "failed");
     return ok ? 0 : 1;
    #else
     return 0;
@@ -604,11 +904,11 @@ static int saveCurrentConsoleSnapshot()
     ok = ok && finished && loaded;
     if (ok)
     {
-        proc->setSuperstarMix (1.0f);
-        proc->setSuperstarEnabled (true);
+        proc->getAPVTS().getParameter (pid::singingMix)->setValueNotifyingHost (1.0f);
+        proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (1.0f);
         ok = proc->refreshSessionProcessing();
         const auto withEffect = proc->getSessionWaveformMinMax (128, true);
-        proc->setSuperstarEnabled (false);
+        proc->getAPVTS().getParameter (pid::singingEnabled)->setValueNotifyingHost (0.0f);
         ok = proc->refreshSessionProcessing() && ok;
         const auto withoutEffect = proc->getSessionWaveformMinMax (128, true);
         double difference = 0.0;
@@ -1039,7 +1339,7 @@ static int testResetConfirmationCancel()
     return ok ? 0 : 1;
 }
 
-static int testSimpleAdvancedMode()
+static int testSoundControlsDisclosure()
 {
     auto proc = std::make_unique<TurdPolishAudioProcessor>();
     std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
@@ -1054,64 +1354,70 @@ static int testSimpleAdvancedMode()
             if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
         return nullptr;
     };
-    auto* mode = dynamic_cast<juce::Button*> (findById (findById, *editor, "sound-mode-toggle"));
     auto* primary = dynamic_cast<juce::Button*> (findById (findById, *editor, "primary-mic-setup"));
     auto* reset = dynamic_cast<juce::Button*> (findById (findById, *editor, "reset-sound-settings"));
     auto* disclosure = dynamic_cast<DisclosureButton*> (
         findById (findById, *editor, "sound-controls-disclosure"));
-    auto* overview = findById (findById, *editor, "simple-chain-overview");
-    if (mode == nullptr || primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr)
+    auto* overview = findById (findById, *editor, "chain-overview");
+    auto* status = dynamic_cast<PresetStatusCard*> (findById (findById, *editor, "active-preset-status"));
+    if (primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr || status == nullptr)
     {
-        std::printf ("FAIL: simple/advanced mode controls missing\n");
+        std::printf ("FAIL: sound controls components missing\n");
         return 1;
     }
 
-    const bool simpleStartup = mode->getButtonText() == "Advanced" && primary->isVisible()
+    const bool collapsedStartup = primary->isVisible()
         && primary->getButtonText() == "Set up mic"
         && ! disclosure->getToggleState() && overview->isVisible() && reset->isVisible();
-    const bool layoutFits = ! mode->getBounds().intersects (reset->getBounds())
-        && ! primary->getBounds().intersects (mode->getBounds());
+    const bool layoutFits = ! disclosure->getBounds().intersects (reset->getBounds())
+        && ! primary->getBounds().intersects (status->getBounds());
     auto simpleImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
-    juce::File simpleImageFile ("build/ui_simple_mode.png");
+    juce::File simpleImageFile ("build/ui_sound_controls.png");
     simpleImageFile.deleteFile();
     juce::FileOutputStream simpleImageStream (simpleImageFile);
     juce::PNGImageFormat simplePng;
     const bool simpleSnapshotSaved = simpleImageStream.openedOk()
         && simplePng.writeImageToStream (simpleImage, simpleImageStream);
     editor->setSize (1366, 768);
-    const bool wideLayoutFits = mode->isVisible() && primary->isVisible() && reset->isVisible()
-        && ! mode->getBounds().intersects (reset->getBounds())
-        && ! primary->getBounds().intersects (mode->getBounds());
+    const bool wideLayoutFits = primary->isVisible() && reset->isVisible() && status->isVisible()
+        && ! disclosure->getBounds().intersects (reset->getBounds())
+        && ! primary->getBounds().intersects (status->getBounds());
     auto wideImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
-    juce::File wideImageFile ("build/ui_simple_mode_wide.png");
+    juce::File wideImageFile ("build/ui_sound_controls_wide.png");
     wideImageFile.deleteFile();
     juce::FileOutputStream wideImageStream (wideImageFile);
     const bool wideSnapshotSaved = wideImageStream.openedOk()
         && simplePng.writeImageToStream (wideImage, wideImageStream);
     editor->setSize (800, 640);
-    mode->triggerClick();
+    disclosure->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool advancedVisible = mode->getButtonText() == "Simple"
-        && disclosure->getToggleState() && ! overview->isVisible() && reset->isVisible();
-    mode->triggerClick();
+    const bool controlsOpened = disclosure->getToggleState() && ! overview->isVisible() && reset->isVisible();
+    disclosure->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool simpleRestored = mode->getButtonText() == "Advanced"
-        && ! disclosure->getToggleState() && overview->isVisible();
+    const bool controlsClosed = ! disclosure->getToggleState() && overview->isVisible();
 
     const auto gateId = "chain-overview-" + juce::String ((int) Module::gate);
     auto* gate = dynamic_cast<juce::Button*> (findById (findById, *editor, gateId));
     if (gate != nullptr && gate->isVisible()) gate->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool selectingModuleOpensAdvanced = gate != nullptr && ! overview->isVisible()
-        && mode->getButtonText() == "Simple" && disclosure->getToggleState();
-    const bool ok = simpleStartup && layoutFits && simpleSnapshotSaved && wideLayoutFits && wideSnapshotSaved
-        && advancedVisible && simpleRestored
-        && selectingModuleOpensAdvanced;
+    const bool selectingModuleOpensControls = gate != nullptr && ! overview->isVisible()
+        && disclosure->getToggleState();
+    proc->applyFactoryPreset (4);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+    const bool presetVisible = status->getPresetNameForTesting() == "Singing"
+        && status->getActiveEffectsForTesting().contains ("Singing effect");
+    auto* ratio = proc->getAPVTS().getParameter (pid::compRatio);
+    ratio->setValueNotifyingHost (ratio->convertTo0to1 (5.0f));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+    const bool modifiedVisible = status->getPresetNameForTesting() == "Singing · Modified";
+    const bool ok = collapsedStartup && layoutFits && simpleSnapshotSaved && wideLayoutFits && wideSnapshotSaved
+        && controlsOpened && controlsClosed && selectingModuleOpensControls && presetVisible && modifiedVisible;
     if (! ok)
-        std::printf ("FAIL: simple/advanced mode (startup=%d layout=%d screenshot=%d wide=%d/%d advanced=%d return=%d select=%d)\n",
-                     simpleStartup ? 1 : 0, layoutFits ? 1 : 0, simpleSnapshotSaved ? 1 : 0,
+        std::printf ("FAIL: sound controls disclosure (startup=%d layout=%d screenshot=%d wide=%d/%d open=%d close=%d select=%d preset=%d modified=%d)\n",
+                     collapsedStartup ? 1 : 0, layoutFits ? 1 : 0, simpleSnapshotSaved ? 1 : 0,
                      wideLayoutFits ? 1 : 0, wideSnapshotSaved ? 1 : 0,
-                     advancedVisible ? 1 : 0, simpleRestored ? 1 : 0, selectingModuleOpensAdvanced ? 1 : 0);
+                     controlsOpened ? 1 : 0, controlsClosed ? 1 : 0, selectingModuleOpensControls ? 1 : 0,
+                     presetVisible ? 1 : 0, modifiedVisible ? 1 : 0);
     editor.reset();
     return ok ? 0 : 1;
 }
@@ -1412,7 +1718,7 @@ int main (int argc, char** argv)
     fails += testKeyboardFocusForProcessingControls();
     fails += testCalibrationCompletionFeedback();
     fails += testResetConfirmationCancel();
-    fails += testSimpleAdvancedMode();
+    fails += testSoundControlsDisclosure();
     fails += testMicConnectionCheck();
     fails += testChainOverview();
     fails += testSimpleSoundControls();
@@ -1420,9 +1726,16 @@ int main (int argc, char** argv)
     fails += testVoiceDynamicsIntegration();
     fails += testExpandedChain();
     fails += testFactoryPresetConsistency();
+    fails += testPresetPoolIdentityAndSharing();
     fails += testGroupedOrder();
     fails += testEffectCardRemoval();
-    fails += testSuperstarPitch();
+    fails += testRoomReverbSwitchSmoothing();
+    fails += testVoiceFxSwitchSmoothing();
+    fails += testOverlappingSoundAutomation();
+    fails += testSoundParameterRevisions();
+    fails += testDelayedSoundAutomationNotification();
+    fails += testDefaultSoundDetection();
+    fails += testSingingKeepsPitchInMainChain();
     fails += saveCurrentConsoleSnapshot();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
@@ -3259,6 +3572,59 @@ int main (int argc, char** argv)
                      capturedNoise ? 1 : 0, capturedSpeech ? 1 : 0, takesReadyBeforeReset ? 1 : 0,
                      takesCleared ? 1 : 0, noiseProfileKept ? 1 : 0, micStillMuted ? 1 : 0);
         if (! ok) { std::printf ("FAIL: reset calibration data boundary (%s)\n", takeError.toRawUTF8()); ++fails; }
+    }
+
+    // The F11 handler and this regression both use applyNextPinnedPreset().
+    // Use a dedicated calibrated processor so preset changes cannot affect other checks.
+    {
+        auto presetOwner = std::make_unique<TurdPolishAudioProcessor>();
+        auto& presetProcessor = *presetOwner;
+        presetProcessor.setPlayConfigDetails (2, 2, sr, block);
+        presetProcessor.prepareToPlay (sr, block);
+        juce::String calibrationError;
+        bool setupOk = captureTake (presetProcessor, CalibrationTake::noise, noiseA, &calibrationError)
+            && captureTake (presetProcessor, CalibrationTake::speech, speech, &calibrationError)
+            && captureTake (presetProcessor, CalibrationTake::loud, loudTake, &calibrationError);
+        const auto calibrated = setupOk ? presetProcessor.runCalibrationAnalysis() : CalibrationResult {};
+        setupOk = setupOk && calibrated.valid;
+        const float inputTrimBefore = presetProcessor.getAPVTS().getRawParameterValue (pid::inputGain)->load();
+        const float durationBefore = presetProcessor.getSessionDurationSeconds();
+        const auto clean = turdpolish::factoryPresetId (3);
+        const auto singing = turdpolish::factoryPresetId (4);
+        const auto preservedAfter = [&] (const juce::String& expected)
+        {
+            return presetProcessor.getActivePresetId() == expected
+            && presetProcessor.hasSavedCalibration() && presetProcessor.hasCalibrationTakesForAnalysis()
+            && presetProcessor.hasCalibrationTake (CalibrationTake::noise)
+            && presetProcessor.hasCalibrationTake (CalibrationTake::speech)
+            && presetProcessor.hasCalibrationTake (CalibrationTake::loud)
+            && std::abs (presetProcessor.getAPVTS().getRawParameterValue (pid::inputGain)->load() - inputTrimBefore) < .001f
+            && std::abs (presetProcessor.getSessionDurationSeconds() - durationBefore) < .001f
+            ;
+        };
+        juce::String switchError;
+        const bool startedClean = setupOk && presetProcessor.applyPresetId (clean, switchError) && preservedAfter (clean);
+        const bool singingApplied = setupOk && presetProcessor.applyNextPinnedPreset (clean, singing, switchError)
+            && presetProcessor.getDisplayedChainParams().singingEnabled
+            && presetProcessor.getTailLengthSeconds() >= turdpolish::Superstar::tailSeconds
+            && preservedAfter (singing);
+        const bool returnedToClean = setupOk && presetProcessor.applyNextPinnedPreset (clean, singing, switchError)
+            && preservedAfter (clean);
+        presetProcessor.setGuidedCalibrationUiBusy (true);
+        const bool blockedDuringGuidedCalibration = setupOk
+            && ! presetProcessor.applyNextPinnedPreset (clean, singing, switchError)
+            && preservedAfter (clean);
+        presetProcessor.setGuidedCalibrationUiBusy (false);
+        std::printf ("PROC pinned preset shortcut: start=%d singing=%d clean=%d busy-guard=%d\n",
+                     startedClean, singingApplied, returnedToClean,
+                     blockedDuringGuidedCalibration);
+        if (! setupOk || ! startedClean || ! singingApplied || ! returnedToClean || ! blockedDuringGuidedCalibration)
+        {
+            std::printf ("FAIL: pinned preset switching changed mic calibration or session state (%s)\n",
+                         calibrationError.toRawUTF8());
+            ++fails;
+        }
+        presetProcessor.releaseResources();
     }
 
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "PROCESSOR TESTS PASSED" : "PROCESSOR TESTS FAILED", fails);

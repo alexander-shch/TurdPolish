@@ -3,11 +3,11 @@
 ## Signal chain
 
 ```
-Input -> Input Trim -> Pre-Open Gate -> Spectral Denoise -> EQ (HPF + 4 peaking bands + optional mid bell and high shelf)
-      -> Dynamic EQ -> Compressor -> De-Esser -> Gain Rider -> Output Trim -> Reverb -> Lookahead Limiter -> Output
+Input -> Input Trim -> Input cleanup -> Tone and dynamics -> Finishing and Effects
+      -> Output Trim -> Singing layer -> Lookahead Limiter -> Output
 ```
 
-Optional speech cleanup runs after denoise. The EQ, compressor and de-esser blocks can be reordered through the Global control. Gain Rider, Pitch Correction and Voice FX follow them. Pitch Correction adds 40 ms of nominal delay when enabled, and the host latency and A/B alignment include that delay.
+Input cleanup contains Gate, Denoise, Plosive Filter and De-Click. Tone and dynamics contains EQ, Dynamic EQ, Compressor and De-Esser. Finishing and Effects contains Gain Rider, Clarity, Room Echo Reduction, Pitch Correction, Voice FX and Reverb. Modules can be reordered within their group. The Limiter stays last. Pitch Correction adds 40 ms of nominal delay when enabled, and the host latency and A/B alignment include that delay.
 
 Loudness metering uses K-weighting, a 400 ms window, absolute and relative gating, and a four-times oversampled peak estimate. The meter is intended for monitoring.
 
@@ -66,7 +66,9 @@ lookahead in Gate settings if needed.
   deliberately conservative; treat it as a good starting point, then tweak.
 - Calibration only sees audio while the plugin is processing. In a host that suspends
   the plugin when idle, keep a signal or use the Standalone app to calibrate offline.
-- **Presets** saves and loads `.turdpolish` files. There is no built-in preset library.
+- **Presets** combines five protected factory presets with saved user presets in one pool. User presets live in `Documents/TurdPolish/Presets`. Saving always creates a new user preset. Import adds a shared `.turdpolish` file to this pool, while export omits learned noise, calibration metrics and Reference Match profiles so each recipient keeps local profiles.
+- The standalone F11 shortcut toggles between two selected pool entries. Each slot can point to a factory or user preset and its assignment is saved in app settings.
+- The compact current-preset card shows enabled processing effects and marks manual changes as **Modified**. The **Sound controls** header is the sole disclosure control for detailed processing controls.
   One session is held in memory at a time: in the UI it is the concatenation of the stored
   guided-calibration takes (room noise 4 s + 250 ms gap + speech 5-15 s [+ 250 ms gap +
   loud 5 s]), or up to 60 s via the processor record API.

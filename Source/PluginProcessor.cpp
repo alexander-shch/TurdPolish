@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
+#include "PresetCatalog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,8 +141,7 @@ ChainParams paramsWithAutoValues (ChainParams p, const AutoValues& av)
 
 /** Offline render of the raw voice through the chain (no smoothing warm-up, latency trimmed). */
 std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampleRate, const ChainParams& params,
-                                     bool hasNoise, const std::array<float, 513>& noisePsd,
-                                     float superstarMix = -1.0f)
+                                     bool hasNoise, const std::array<float, 513>& noisePsd)
 {
     const int n = (int) dry.size();
     std::vector<float> wet ((size_t) n, 0.0f);
@@ -151,9 +151,6 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
     constexpr int renderBlock = 512;
     Pipeline pipeline;
     pipeline.prepare (sampleRate, 1, renderBlock);
-    Superstar superstar;
-    if (superstarMix >= 0.0f)
-        superstar.prepare (sampleRate);
     if (hasNoise)
         pipeline.setNoiseProfile (noisePsd);
     const int latency = pipeline.getLatencySamples (params);
@@ -168,7 +165,7 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
             const int src = offset + i;
             block.setSample (0, i, src < n ? dry[(size_t) src] : 0.0f);
         }
-        pipeline.process (block, len, params, superstarMix >= 0.0f ? &superstar : nullptr, superstarMix);
+        pipeline.process (block, len, params);
         for (int i = 0; i < len; ++i)
         {
             const int outIndex = offset + i - latency;
@@ -362,7 +359,8 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
         if (v && p)
         {
             const auto& range = p->getNormalisableRange();
-            rawParameters[rawParameterCount++] = { id, v, p->convertFrom0to1 (p->getDefaultValue()), range.start, range.end };
+            rawParameters[rawParameterCount++] = { id, v, p->convertFrom0to1 (p->getDefaultValue()),
+                                                  range.start, range.end, dynamic_cast<SoundParameter*> (p) };
         }
     };
     for (const auto& info : getParamTable()) cache (info.id);
@@ -370,6 +368,7 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
                       pid::monitorEnabled, pid::liveBypass, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled,
+                      pid::singingEnabled,
                       pid::dynamicEqEnabled, pid::riderEnabled, pid::plosiveEnabled, pid::clickEnabled,
                       pid::clarityEnabled, pid::echoEnabled, pid::pitchEnabled, pid::fxEnabled }) cache (id);
     for (int i = 0; i < 2; ++i)
@@ -405,7 +404,8 @@ bool TurdPolishAudioProcessor::isBusesLayoutSupported (const BusesLayout& layout
 void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
-    if (supportsSuperstar()) superstar.prepare (sampleRate);
+    superstar.prepare (sampleRate);
+    matchedSuperstar.prepare (sampleRate);
     // Processing channel count is max(in, out): mono->stereo duplicates the mono input, so the
     // whole chain, the dry ring and the meters run dual-mono on 2 channels.
     const int maxCh = std::max (1, std::min (2, std::max (getTotalNumInputChannels(), getTotalNumOutputChannels())));
@@ -511,36 +511,89 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     updateReportedLatency();
 }
 
-bool TurdPolishAudioProcessor::supportsSuperstar() const noexcept
+bool TurdPolishAudioProcessor::supportsStandalone() const noexcept
 {
-   #if JUCE_WINDOWS
     return wrapperType == wrapperType_Standalone;
-   #else
-    return false;
-   #endif
 }
 
-bool TurdPolishAudioProcessor::canEnableSuperstar() const noexcept
+TurdPolishAudioProcessor::SoundChoice TurdPolishAudioProcessor::getSoundChoice() const noexcept
 {
-    return supportsSuperstar();
+    const bool singing = rawValue (pid::singingEnabled) > 0.5f;
+    const bool reverbActive = rawValue (pid::reverbEnabled) > 0.5f;
+    const bool fx = rawValue (pid::fxEnabled) > 0.5f;
+    if (! fx && singing && ! reverbActive
+        && std::abs (rawValue (pid::singingMix) - 0.55f) < 0.006f)
+        return SoundChoice::singing;
+    if (! fx && reverbActive && ! singing
+        && std::abs (rawValue (pid::reverbSize) - 25.0f) < 0.51f
+        && std::abs (rawValue (pid::reverbMix) - 2.0f) < 0.051f)
+        return SoundChoice::smallRoom;
+    if (! fx && ! singing && ! reverbActive)
+        return SoundChoice::natural;
+    return SoundChoice::custom;
 }
 
-void TurdPolishAudioProcessor::setSuperstarEnabled (bool enabled)
+bool TurdPolishAudioProcessor::applySound (SoundChoice sound)
 {
-    if (enabled && ! canEnableSuperstar()) return;
-    if (enabled) requestSessionStopPlayback();
-    superstarEnabled.store (enabled);
+    if (sound < SoundChoice::natural || sound > SoundChoice::singing
+        || isCalRecording() || isCalibrationStartPending()
+        || isCalibrationAnalysisRunning() || hasPendingCalibrationResult()
+        || guidedCalibrationUiBusy.load (std::memory_order_acquire)
+        || isSessionRecording()
+        || isSessionStartPending() || isSessionImportBusy())
+        return false;
+    const bool smallRoom = sound == SoundChoice::smallRoom;
+    const bool singing = sound == SoundChoice::singing;
+    auto sequence = soundUpdateSequence.load (std::memory_order_acquire);
+    if ((sequence & 1u) != 0
+        || ! soundUpdateSequence.compare_exchange_strong (sequence, sequence + 1, std::memory_order_acq_rel))
+        return false;
+    soundUpdateMode.store ((int) sound, std::memory_order_release);
+    struct SoundWrite
+    {
+        const char* id;
+        float value;
+        SoundParameter* parameter = nullptr;
+        uint64_t expected = 0;
+    };
+    SoundWrite writes[] = {
+        { pid::fxEnabled, 0.0f },
+        { pid::reverbEnabled, smallRoom ? 1.0f : 0.0f },
+        { pid::reverbSize, 25.0f },
+        { pid::reverbMix, 2.0f },
+        { pid::singingEnabled, singing ? 1.0f : 0.0f },
+        { pid::singingMix, 0.55f }
+    };
+    // Capture every revision before the first host gesture or listener notification.
+    for (auto& write : writes)
+    {
+        write.parameter = dynamic_cast<SoundParameter*> (apvts.getParameter (write.id));
+        jassert (write.parameter != nullptr);
+        write.expected = write.parameter->snapshot();
+    }
+    requestSessionStopPlayback();
+    for (const auto& write : writes)
+    {
+        write.parameter->beginChangeGesture();
+        write.parameter->setSoundValueNotifyingHost (
+            write.expected, write.parameter->convertTo0to1 (write.value));
+        write.parameter->endChangeGesture();
+    }
+    soundUpdateSequence.fetch_add (1, std::memory_order_release);
     parameterRevision.fetch_add (1, std::memory_order_relaxed);
     triggerAsyncUpdate();
+    return true;
 }
 
-void TurdPolishAudioProcessor::setSuperstarMix (float mix) noexcept
+bool TurdPolishAudioProcessor::applyNextPinnedSound (SoundChoice first, SoundChoice second)
 {
-    if (std::isfinite (mix))
+    const auto valid = [] (SoundChoice sound)
     {
-        superstarMix.store (juce::jlimit (0.0f, 1.0f, mix));
-        parameterRevision.fetch_add (1, std::memory_order_relaxed);
-    }
+        return sound >= SoundChoice::natural && sound <= SoundChoice::singing;
+    };
+    if (! valid (first) || ! valid (second) || first == second)
+        return false;
+    return applySound (getSoundChoice() == first ? second : first);
 }
 
 void TurdPolishAudioProcessor::releaseResources()
@@ -558,7 +611,7 @@ void TurdPolishAudioProcessor::updateReportedLatency()
 {
     const double sr = currentSampleRate.load();
     const float laMs = rawValue (pid::gateLookahead);
-    const bool pitchActive = rawValue (pid::pitchEnabled) > .5f && (! supportsSuperstar() || superstarEnabled.load());
+    const bool pitchActive = rawValue (pid::pitchEnabled) > .5f;
     const int total = chainLatencySamples (sr, laMs, pitchActive);
     if (total != lastReportedLatency)
     {
@@ -588,6 +641,11 @@ void TurdPolishAudioProcessor::timerCallback()
 void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     parameterRevision.fetch_add (1, std::memory_order_relaxed);
+    const bool transport = parameterID == pid::monitorEnabled || parameterID == pid::compareDry
+        || parameterID == pid::compareMatch || parameterID == pid::liveBypass;
+    if (! transport && activePresetKnown.load (std::memory_order_acquire)
+        && ! applyingPreset.load (std::memory_order_acquire))
+        activePresetModified.store (true, std::memory_order_release);
     // The fit uses raw session audio scaled by input trim. Other automation does
     // not change those inputs and must not cancel an in-flight match.
     if (parameterID == pid::inputGain)
@@ -616,6 +674,7 @@ void TurdPolishAudioProcessor::resetToDefaults()
     clearRetainedReference();
     clearCalibrationTakes();
     sessionGeneration.fetch_add (1); // Discard any session render using the old settings.
+    applyingPreset.store (true, std::memory_order_release);
     for (auto* parameter : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
         {
@@ -626,6 +685,8 @@ void TurdPolishAudioProcessor::resetToDefaults()
             ranged->setValueNotifyingHost (ranged->getDefaultValue());
             ranged->endChangeGesture();
         }
+    applyingPreset.store (false, std::memory_order_release);
+    setActivePresetName ("Custom", false, "custom");
 }
 
 void TurdPolishAudioProcessor::applyAutoValues (const AutoValues& av)
@@ -852,7 +913,7 @@ CalibrationResult TurdPolishAudioProcessor::runCalibrationAnalysis (bool reapply
             ChainParams base;
             readEffectiveParams (nullptr, &base);
             const auto params = paramsWithAutoValues (base, result.values);
-            wet = renderWetOffline (dry, sr, params, true, result.noisePsd, getOfflineSuperstarMix());
+            wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
             applyEdgeFades (wet, sr);
             sessionReady = true;
         }
@@ -890,13 +951,12 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
     job->reapplyReference = reapplyReference;
     job->generation = generation;
     job->parameterRevision = renderedRevision;
-    const float offlineMix = getOfflineSuperstarMix();
     job->running.store (true, std::memory_order_release);
     calAnalysisReady.store (false);
 
     const bool launched = juce::Thread::launch (
         [job, noise = std::move (noise), speech = std::move (speech), loud = std::move (loud),
-         sr, baseParams, offlineMix]() mutable
+         sr, baseParams]() mutable
         {
             const float* loudPtr = loud.empty() ? nullptr : loud.data();
             const int loudCount = loud.empty() ? 0 : (int) loud.size();
@@ -911,7 +971,7 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
                                               loudPtr, loudCount, sr);
                 applyEdgeFades (dry, sr);
                 const auto params = paramsWithAutoValues (baseParams, result.values);
-                wet = renderWetOffline (dry, sr, params, true, result.noisePsd, offlineMix);
+                wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
                 applyEdgeFades (wet, sr);
             }
             {
@@ -1068,7 +1128,6 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
         return false;
 
     const auto params = readEffectiveParams();
-    const float offlineMix = getOfflineSuperstarMix();
     const auto noise = savedNoisePsd;
     const bool hasNoise = hasCalibrationProfile;
     auto job = std::make_shared<SessionImportJob>();
@@ -1076,7 +1135,7 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
     job->parameterRevision = parameterRevision.load();
     sessionImportJob = job;
     const bool launched = juce::Thread::launch (
-        [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise, offlineMix]() mutable
+        [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise]() mutable
         {
             try
             {
@@ -1132,7 +1191,7 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
                     if (job->error.isEmpty())
                     {
                         job->sampleRate = sampleRate;
-                        job->wet = renderWetOffline (dry, sampleRate, params, hasNoise, noise, offlineMix);
+                        job->wet = renderWetOffline (dry, sampleRate, params, hasNoise, noise);
                         applyEdgeFades (job->wet, sampleRate);
                         job->dry = std::move (dry);
                     }
@@ -1490,12 +1549,31 @@ void TurdPolishAudioProcessor::setDisplayedEqValue (const char* id, float value)
 
 ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
 {
-    auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
-    if (supportsSuperstar() && ! superstarEnabled.load())
+    ChainParams p;
+    bool stable = false;
+    for (int attempt = 0; attempt < 2; ++attempt)
     {
-        p.pitchEnabled = false;
+        const auto before = soundUpdateSequence.load (std::memory_order_acquire);
+        p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
+        std::atomic_thread_fence (std::memory_order_acquire);
+        const auto after = soundUpdateSequence.load (std::memory_order_acquire);
+        if (before == after && (after & 1u) == 0)
+        {
+            stable = true;
+            break;
+        }
+    }
+    if (! stable)
+    {
+        // Keep callback work bounded during a switch. Use the complete requested
+        // Sound for this block, then resume authoritative parameter reads.
+        const auto sound = (SoundChoice) soundUpdateMode.load (std::memory_order_acquire);
         p.fxEnabled = false;
-        p.reverbEnabled = false;
+        p.reverbEnabled = sound == SoundChoice::smallRoom;
+        p.reverbSize = 25.0f;
+        p.reverbMix = 2.0f;
+        p.singingEnabled = sound == SoundChoice::singing;
+        p.singingMix = 0.55f;
     }
     if (base) *base = p;
     ReferenceSettings r;
@@ -1508,8 +1586,7 @@ ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainPa
 
 std::vector<float> TurdPolishAudioProcessor::renderSessionWet (const std::vector<float>& dry, double sampleRate) const
 {
-    return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd,
-                             getOfflineSuperstarMix());
+    return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd);
 }
 
 bool TurdPolishAudioProcessor::writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const
@@ -1640,16 +1717,15 @@ bool TurdPolishAudioProcessor::startSessionRefresh()
     const std::array<float, 513> noisePsd = savedNoisePsd;
     const double sr = current->sampleRate;
     const int baseGen = sessionGeneration.load();
-    const float offlineMix = getOfflineSuperstarMix();
     auto dry = current->dry;
     job->hasResult.store (false, std::memory_order_relaxed);
     job->running.store (true, std::memory_order_release);
 
     // The background thread works on snapshots only and never dereferences the processor.
     const bool launched = juce::Thread::launch (
-        [job, dry = std::move (dry), sr, params, hasNoise, noisePsd, baseGen, offlineMix]() mutable
+        [job, dry = std::move (dry), sr, params, hasNoise, noisePsd, baseGen]() mutable
         {
-            auto wet = renderWetOffline (dry, sr, params, hasNoise, noisePsd, offlineMix);
+            auto wet = renderWetOffline (dry, sr, params, hasNoise, noisePsd);
             applyEdgeFades (wet, sr);
             const auto gains = computeMatchGains (dry, wet);
             {
@@ -1734,17 +1810,16 @@ bool TurdPolishAudioProcessor::startSessionSave()
     const ChainParams params = readEffectiveParams();
     const bool hasNoise = hasCalibrationProfile;
     const std::array<float, 513> noisePsd = savedNoisePsd;
-    const float offlineMix = getOfflineSuperstarMix();
     job->hasStatus.store (false, std::memory_order_relaxed);
     job->running.store (true, std::memory_order_release);
 
     // Export from a settings snapshot taken when Save is pressed. The displayed preview may
     // still be in the editor's debounce window or have an older background render in flight.
     const bool launched = juce::Thread::launch (
-        [job, current, params, hasNoise, noisePsd, offlineMix]()
+        [job, current, params, hasNoise, noisePsd]()
         {
             auto wet = renderWetOffline (current->dry, current->sampleRate,
-                                         params, hasNoise, noisePsd, offlineMix);
+                                         params, hasNoise, noisePsd);
             applyEdgeFades (wet, current->sampleRate);
             juce::String msg;
             const bool ok = writeWavPair (current->dry, wet, current->sampleRate, &msg);
@@ -2093,6 +2168,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             matchedCompressor = compressor;
             matchedDeEsser = deEsser;
             matchedReverb.reset();
+            matchedSuperstar.copyStateFrom (superstar);
             matchedLimiter.copyStateFrom (limiter);
             matchedCompare = baseCompare;
         }
@@ -2131,10 +2207,10 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     }
 
     // Apply the singing preset to the same After path the listener hears.
-    const bool singing = superstarEnabled.load();
-    if (supportsSuperstar())
-        superstar.process (referenceActive ? matchedView : buffer, numSamples,
-                           singing ? superstarMix.load() : 0.0f);
+    superstar.process (buffer, numSamples, base.singingEnabled ? base.singingMix : 0.0f);
+    if (referenceActive)
+        matchedSuperstar.process (matchedView, numSamples,
+                                  effective.singingEnabled ? effective.singingMix : 0.0f);
 
     // ---- limiter ----
     limiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
@@ -2148,7 +2224,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     // Blend the live chain with latency-aligned raw input.
     auto applyLiveBypass = [&] (juce::AudioBuffer<float>& audio, juce::SmoothedValue<float>& mix)
     {
-        const bool bypassed = ! singing && rawValue (pid::liveBypass) > 0.5f;
+        const bool bypassed = rawValue (pid::liveBypass) > 0.5f;
         mix.setTargetValue (bypassed ? 1.0f : 0.0f);
         const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
         if (ringSize <= 0 || compareChans <= 0 || (! bypassed && ! mix.isSmoothing()))
@@ -2329,6 +2405,10 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 void TurdPolishAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    state.setProperty ("soundVersion", 1, nullptr);
+    state.setProperty ("activePresetName", activePresetName, nullptr);
+    state.setProperty ("activePresetId", activePresetId, nullptr);
+    state.setProperty ("activePresetModified", activePresetModified.load (std::memory_order_acquire), nullptr);
 
     juce::MemoryBlock psdBlock (savedNoisePsd.data(), sizeof (float) * savedNoisePsd.size());
     if (hasCalibrationProfile)
@@ -2363,8 +2443,11 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
 {
     const auto& presets = factoryPresets();
     if (index < 0 || index >= (int) presets.size() || calRequestStart.load() || isCalRecording()
-        || isAnalysisReady() || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording()) return false;
+        || isAnalysisReady() || isCalibrationAnalysisRunning() || hasPendingCalibrationResult()
+        || guidedCalibrationUiBusy.load (std::memory_order_acquire) || isSessionRecording()
+        || isSessionStartPending() || isSessionImportBusy()) return false;
     const auto& preset = presets[(size_t) index];
+    applyingPreset.store (true, std::memory_order_release);
     auto set = [this] (const char* id, float value)
     {
         if (auto* p = apvts.getParameter (id))
@@ -2392,6 +2475,7 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
             if (auto* p = apvts.getParameter (id)) set (id, p->convertFrom0to1 (p->getDefaultValue()));
     set (pid::eqEnabled, 1); set (pid::compEnabled, 1); set (pid::deessEnabled, 1);
     set (pid::limiterEnabled, 1); set (pid::outputGain, 0);
+    set (pid::singingEnabled, 0);
     // A/B is a listening mode. A newly selected preset should be audible immediately.
     set (pid::compareDry, 0); set (pid::compareMatch, 0); set (pid::liveBypass, 0);
     set (pid::referenceBypass, 1); set (pid::chainOrder, 0);
@@ -2405,10 +2489,17 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
     set (pid::clarityEnabled, preset.clarity > 0 ? 1.0f : 0.0f); set (pid::clarityAmount, preset.clarity);
     set (pid::pitchEnabled, preset.pitch ? 1.0f : 0.0f); set (pid::fxMode, (float) preset.fx);
     set (pid::fxEnabled, preset.fx > 0 ? 1.0f : 0.0f);
+    set (pid::reverbEnabled, preset.reverb ? 1.0f : 0.0f);
+    set (pid::reverbSize, preset.reverbSize); set (pid::reverbMix, preset.reverbMix);
+    set (pid::singingEnabled, preset.singing ? 1.0f : 0.0f);
+    set (pid::singingMix, preset.singingMix);
+    applyingPreset.store (false, std::memory_order_release);
+    setActivePresetName (preset.name, false, turdpolish::factoryPresetId (index));
     return true;
 }
 
-std::unique_ptr<juce::XmlElement> TurdPolishAudioProcessor::createPresetXml()
+std::unique_ptr<juce::XmlElement> TurdPolishAudioProcessor::createPresetXml (const juce::String& presetName,
+                                                                             bool includeProfiles)
 {
     juce::MemoryBlock data;
     getStateInformation (data);
@@ -2429,6 +2520,18 @@ std::unique_ptr<juce::XmlElement> TurdPolishAudioProcessor::createPresetXml()
         }
     auto preset = std::make_unique<juce::XmlElement> ("TurdPolishPreset");
     preset->setAttribute ("version", 1);
+    preset->setAttribute ("soundVersion", 1);
+    const auto name = presetName.isNotEmpty() ? presetName : activePresetName;
+    preset->setAttribute ("presetName", name.isNotEmpty() ? name : juce::String ("Custom"));
+    preset->setAttribute ("presetId", includeProfiles ? activePresetId : juce::String ("shared"));
+    if (! includeProfiles)
+    {
+        state->setAttribute ("activePresetId", "shared");
+        state->setAttribute ("activePresetModified", false);
+        for (auto* property : { "noiseProfile", "calSummary", "calNoiseFloorDb", "calSpeechLevelDb",
+                                "calSnrDb", "referenceProfile" })
+            state->removeAttribute (property);
+    }
     preset->addChildElement (state.release());
     return preset;
 }
@@ -2437,7 +2540,9 @@ bool TurdPolishAudioProcessor::restorePresetXml (const juce::XmlElement& preset,
 {
     error.clear();
     if (calRequestStart.load() || isCalRecording() || isAnalysisReady()
-        || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording())
+        || isCalibrationAnalysisRunning() || hasPendingCalibrationResult()
+        || guidedCalibrationUiBusy.load (std::memory_order_acquire) || isSessionRecording()
+        || isSessionStartPending() || isSessionImportBusy())
     {
         error = "Finish calibration or recording before loading a preset.";
         return false;
@@ -2450,6 +2555,22 @@ bool TurdPolishAudioProcessor::restorePresetXml (const juce::XmlElement& preset,
         return false;
     }
     juce::XmlElement state (*child);
+    const auto presetName = preset.getStringAttribute ("presetName").trim();
+    state.setAttribute ("activePresetName", presetName.isNotEmpty() ? presetName : juce::String ("User preset"));
+    state.setAttribute ("activePresetId", preset.getStringAttribute ("presetId", "custom"));
+    state.setAttribute ("activePresetModified", false);
+    // Sharing exports omit learned profiles. Keep this machine's profile and
+    // Reference Match settings when a preset does not explicitly carry them.
+    juce::MemoryBlock currentData;
+    getStateInformation (currentData);
+    auto currentState = getXmlFromBinary (currentData.getData(), (int) currentData.getSize());
+    if (currentState != nullptr)
+        for (auto* property : { "noiseProfile", "calSummary", "calNoiseFloorDb", "calSpeechLevelDb",
+                                "calSnrDb", "referenceProfile" })
+            if (! state.hasAttribute (property) && currentState->hasAttribute (property))
+                state.setAttribute (property, currentState->getStringAttribute (property));
+    // Explicit preset loads preserve the effect choices authored into that preset.
+    state.setAttribute ("soundVersion", 1);
     // Validate before changing any live settings.
     const auto noise = state.getStringAttribute ("noiseProfile");
     if (noise.isNotEmpty())
@@ -2525,6 +2646,72 @@ bool TurdPolishAudioProcessor::restorePresetXml (const juce::XmlElement& preset,
     return true;
 }
 
+bool TurdPolishAudioProcessor::applyUserPresetFile (const juce::File& file, juce::String& error)
+{
+    if (! file.existsAsFile() || file.getSize() > 1024 * 1024)
+    {
+        error = "The preset file could not be read.";
+        return false;
+    }
+    auto xml = juce::parseXML (file);
+    if (xml == nullptr)
+    {
+        error = "The preset file is invalid.";
+        return false;
+    }
+    auto named = std::make_unique<juce::XmlElement> (*xml);
+    if (named->getStringAttribute ("presetName").isEmpty())
+        named->setAttribute ("presetName", file.getFileNameWithoutExtension());
+    if (! restorePresetXml (*named, error)) return false;
+    setActivePresetName (named->getStringAttribute ("presetName", file.getFileNameWithoutExtension()), false,
+                         turdpolish::userPresetId (file));
+    return true;
+}
+
+bool TurdPolishAudioProcessor::applyPresetId (const juce::String& id, juce::String& error)
+{
+    if (id.startsWith ("factory:"))
+    {
+        const int index = id.substring (8).getIntValue();
+        if (index < 0 || index >= (int) factoryPresets().size())
+        {
+            error = "The selected factory preset is unavailable.";
+            return false;
+        }
+        if (! applyFactoryPreset (index))
+        {
+            error = "Finish the current recording or setup before changing the preset.";
+            return false;
+        }
+        error.clear();
+        return true;
+    }
+    if (id.startsWith ("user:"))
+        return applyUserPresetFile (juce::File (id.substring (5)), error);
+    error = "The selected preset is unavailable.";
+    return false;
+}
+
+bool TurdPolishAudioProcessor::applyNextPinnedPreset (const juce::String& first, const juce::String& second,
+                                                       juce::String& error)
+{
+    if (first.isEmpty() || second.isEmpty() || first == second)
+    {
+        error = "Choose two different presets for quick switching.";
+        return false;
+    }
+    const auto next = activePresetId == first ? second : first;
+    return applyPresetId (next, error);
+}
+
+void TurdPolishAudioProcessor::setActivePresetName (juce::String name, bool modified, juce::String id)
+{
+    activePresetName = name.trim().isNotEmpty() ? name.trim() : juce::String ("Custom");
+    if (id.isNotEmpty()) activePresetId = std::move (id);
+    activePresetKnown.store (activePresetId != "custom", std::memory_order_release);
+    activePresetModified.store (modified, std::memory_order_release);
+}
+
 void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
@@ -2534,9 +2721,21 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
     if (! state.isValid())
         return;
 
-    setSuperstarEnabled (false);
+#if JUCE_WINDOWS
+    if (supportsStandalone() && (int) state.getProperty ("soundVersion", 0) < 1)
+    {
+        for (auto* id : { pid::pitchEnabled, pid::fxEnabled, pid::reverbEnabled, pid::singingEnabled })
+            if (auto parameter = state.getChildWithProperty ("id", id); parameter.isValid())
+                parameter.setProperty ("value", 0.0f, nullptr);
+        state.setProperty ("soundVersion", 1, nullptr);
+    }
+#endif
+
     const juce::String profileB64 = state.getProperty ("noiseProfile", "").toString();
     const juce::String summary = state.getProperty ("calSummary", "").toString();
+    const juce::String restoredPresetName = state.getProperty ("activePresetName", "Custom").toString();
+    const juce::String restoredPresetId = state.getProperty ("activePresetId", "custom").toString();
+    const bool restoredPresetModified = (bool) state.getProperty ("activePresetModified", false);
 
     referenceEpoch->fetch_add (1);
     referenceSnapshot.publish (nullptr);
@@ -2559,7 +2758,10 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
             state.appendChild (parameter, nullptr);
         }
     }
+    applyingPreset.store (true, std::memory_order_release);
     apvts.replaceState (state);
+    applyingPreset.store (false, std::memory_order_release);
+    setActivePresetName (restoredPresetName, restoredPresetModified, restoredPresetId);
 
     // A missing or malformed profile must also clear the live denoiser.
     savedNoisePsd.fill (0.0f);

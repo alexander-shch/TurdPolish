@@ -26,9 +26,11 @@ Flow:
    when it finishes.
 
 Pressing **Calibrate** again with noise and speech already stored starts over (clears all takes);
-after an interrupted run it continues from the missing take. The takes are stored only in
-processor memory: they are not part of plugin state or presets, and they are cleared by a state
-load, a sample-rate change, **Reset**, or closing the plugin.
+after an interrupted run it continues from the missing take. Raw takes are stored only in
+processor memory. They are not part of plugin state or preset files, and they are cleared by a
+state load, a sample-rate change, **Reset**, or closing the plugin. The learned noise profile,
+calibration metrics and calculated processing parameters are saved with plugin state and local
+user presets. Shared preset exports omit those learned profiles and metrics.
 
 Each guided step opens a centered modal with large step headings, prompts and controls.
 It expands with the editor and limits its height to the available space. Use **Ready** to
@@ -84,9 +86,11 @@ Each segment gets 5 ms edge fades; the waveform envelope is computed from the sa
 session. The raw session is rendered through the freshly calibrated chain and is immediately
 ready to Play in Before/After mode. Nothing is written to disk until you press **Save WAVs**.
 
-Results are shown in the waveform + notes panel. The noise profile and parameters are saved with
-the plugin state (`getStateInformation`), so a project/state reload restores the calibration;
-the takes themselves are not stored - only the noise PSD and the parameter values.
+Results are shown in the waveform + notes panel. The noise profile, calibration metrics and
+parameters are saved with plugin state (`getStateInformation`), so a project/state reload restores
+the calibration result. Local user presets can also store these profiles. Shared preset exports
+contain processing settings only and preserve the recipient's local calibration and Reference
+Match profiles on import. The raw takes themselves are not stored.
 
 Waveform view overlays the recorded gate threshold (amber lines) relative to peak level.
 

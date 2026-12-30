@@ -9,7 +9,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Screenshot capture tests failed.' }
 
     $images = @{
-        console = 'standalone'; superstar = 'superstar'; gate = 'gate'; denoise = 'denoise'
+        console = 'standalone'; presets = 'singing'; gate = 'gate'; denoise = 'denoise'
         eq = 'eq'; compressor = 'compressor'; 'de-esser' = 'de-esser'; limiter = 'limiter'
         plosive = 'plosive'; 'de-click' = 'de-click'; 'dynamic-eq' = 'dynamic-eq'
         'gain-rider' = 'gain-rider'; clarity = 'clarity'; 'room-echo' = 'room-echo'

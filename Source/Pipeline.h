@@ -54,6 +54,8 @@ struct ChainParams
 
     bool reverbEnabled = false;
     float reverbSize = 25.0f, reverbMix = 5.0f;
+    bool singingEnabled = false;
+    float singingMix = 0.55f;
 
     bool limiterEnabled = true;
     float limiterCeilingDb = -1.0f;
@@ -161,6 +163,8 @@ struct ChainParams
         p.reverbEnabled = get (pid::reverbEnabled) > 0.5f;
         p.reverbSize = get (pid::reverbSize);
         p.reverbMix = get (pid::reverbMix);
+        p.singingEnabled = get (pid::singingEnabled) > 0.5f;
+        p.singingMix = get (pid::singingMix);
         p.limiterEnabled = get (pid::limiterEnabled) > 0.5f;
         p.limiterCeilingDb = get (pid::limiterCeiling);
 
@@ -357,6 +361,7 @@ struct Pipeline
     Compressor compressor;
     DeEsser deEsser;
     RoomReverb reverb;
+    Superstar singing;
     Limiter limiter;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> inGain, outGain;
@@ -383,6 +388,7 @@ struct Pipeline
         compressor.prepare (sr);
         deEsser.prepare (sr, chans);
         reverb.prepare (sr);
+        singing.prepare (sr);
         limiter.prepare (sr, chans);
         inGain.reset (sr, 0.02);
         outGain.reset (sr, 0.02);
@@ -406,6 +412,7 @@ struct Pipeline
         eq.reset();
         dynamicEq.reset();
         for (auto& effect : speech) effect.reset();
+        singing.reset();
         pitch.reset();
         fx.reset();
         rider.reset();
@@ -423,8 +430,7 @@ struct Pipeline
         return chainLatencySamples (sr, p.gateLookaheadMs, p.pitchEnabled);
     }
 
-    void process (juce::AudioBuffer<float>& buffer, int numSamples, const ChainParams& input,
-                  Superstar* superstar = nullptr, float superstarMix = 0.0f)
+    void process (juce::AudioBuffer<float>& buffer, int numSamples, const ChainParams& input)
     {
         const auto p = safeChainParams (input);
         if (numSamples <= 0)
@@ -457,9 +463,8 @@ struct Pipeline
             for (int c = 0; c < nCh; ++c)
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
+        singing.process (buffer, numSamples, p.singingEnabled ? p.singingMix : 0.0f);
 
-        if (superstar != nullptr)
-            superstar->process (buffer, numSamples, superstarMix);
         limiter.setParams (p.limiterEnabled, p.limiterCeilingDb);
         limiter.process (buffer, numSamples);
     }
