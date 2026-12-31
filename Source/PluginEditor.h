@@ -2,7 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -11,26 +13,76 @@ namespace mfui
 {
 juce::String calibrationCompletionFeedback (const turdpolish::CalibrationResult& result);
 
-inline const juce::Colour kBg          (0xFF08090A);
-inline const juce::Colour kCard        (0xFF141517);
-inline const juce::Colour kCardBorder  (0xFF2A2B2F);
-inline const juce::Colour kInset       (0xFF0C0D0F);
-inline const juce::Colour kInsetBorder (0xFF25272B);
-inline const juce::Colour kTrack       (0xFF2A2C30);
-inline const juce::Colour kControl     (0xFF1D1F22);
-inline const juce::Colour kText        (0xFFF8F9FA);
-inline const juce::Colour kTextSoft    (0xFFD4D6DB);
-inline const juce::Colour kTextDim     (0xFFA8ABB2);
-inline const juce::Colour kTextMuted   (0xFF858990);
-inline const juce::Colour kAccent      (0xFFFF750B);
-inline const juce::Colour kAccentLight (0xFFFF9A35);
-inline const juce::Colour kAccentDeep  (0xFFC6601D);
-inline const juce::Colour kAccentFill  (0xFF2B190E);
-inline const juce::Colour kAmber       (0xFFFFCE73);
-inline const juce::Colour kAmberBg     (0xFF352716);
-inline const juce::Colour kAmberBorder (0xFF695024);
-inline const juce::Colour kDark        (0xFF18100A);
-inline constexpr float kCardRadius = 19.0f;
+enum class MeterZone { neutral, green, amber, red };
+
+inline MeterZone dbfsMeterZone (float db) noexcept
+{
+    if (! std::isfinite (db) || db < -36.0f) return MeterZone::neutral;
+    if (db <= -12.0f) return MeterZone::green;
+    if (db <= -3.0f) return MeterZone::amber;
+    return MeterZone::red;
+}
+
+inline MeterZone truePeakMeterZone (float dbtp) noexcept
+{
+    if (! std::isfinite (dbtp)) return MeterZone::neutral;
+    if (dbtp < -1.0f) return MeterZone::green;
+    if (dbtp <= 0.0f) return MeterZone::amber;
+    return MeterZone::red;
+}
+
+inline MeterZone gainReductionMeterZone (float db) noexcept
+{
+    if (! std::isfinite (db) || db < 0.0f) return MeterZone::neutral;
+    if (db < 6.0f) return MeterZone::green;
+    if (db <= 12.0f) return MeterZone::amber;
+    return MeterZone::red;
+}
+
+inline juce::Colour meterZoneColour (MeterZone zone) noexcept
+{
+    switch (zone)
+    {
+        case MeterZone::green: return juce::Colour (0xFF4E9F72);
+        case MeterZone::amber: return juce::Colour (0xFFF2992E);
+        case MeterZone::red: return juce::Colour (0xFFD95B5B);
+        case MeterZone::neutral: return juce::Colour (0xFF636B7A);
+    }
+    return juce::Colour (0xFF636B7A);
+}
+
+inline const juce::Colour kBg          (0xFF111317);
+inline const juce::Colour kCard        (0xFF181B21);
+inline const juce::Colour kCardBorder  (0xFF2C323E);
+inline const juce::Colour kHover       (0xFF262B35);
+inline const juce::Colour kInset       (0xFF111317);
+inline const juce::Colour kInsetBorder (0xFF2C323E);
+inline const juce::Colour kTrack       (0xFF2C323E);
+inline const juce::Colour kControl     (0xFF1F232B);
+inline const juce::Colour kText        (0xFFE6E8EC);
+inline const juce::Colour kTextSoft    (0xFF9AA2B1);
+inline const juce::Colour kTextDim     (0xFF636B7A);
+inline const juce::Colour kTextMuted   (0xFF636B7A);
+inline const juce::Colour kAccent      (0xFFF2992E);
+inline const juce::Colour kAccentLight (0xFFFFA83E);
+inline const juce::Colour kAccentDeep  (0xFFD9821E);
+inline const juce::Colour kAccentFill  (0x23F2992E);
+inline const juce::Colour kAmber       (0xFFF2992E);
+inline const juce::Colour kAmberBg     (0x23F2992E);
+inline const juce::Colour kAmberBorder (0xFF5C4326);
+inline const juce::Colour kSignalBlue  (0xFF6B8BA4);
+inline const juce::Colour kStatusOk    (0xFF4E9F72);
+inline const juce::Colour kStatusWarn  (0xFFD95B5B);
+inline const juce::Colour kDark        (0xFF111317);
+inline constexpr float kCardRadius = 10.0f;
+
+inline juce::Font makeStyledFont (const char* family, float height, const char* style, float kerning = 0.0f)
+{
+    juce::FontOptions opts (height);
+    opts = opts.withName (family).withStyle (style);
+    if (kerning != 0.0f) opts = opts.withKerningFactor (kerning);
+    return juce::Font (opts);
+}
 
 inline juce::Font makeFont (const char* family, float height, bool bold, float kerning = 0.0f)
 {
@@ -39,6 +91,22 @@ inline juce::Font makeFont (const char* family, float height, bool bold, float k
     if (bold) opts = opts.withStyle ("Bold");
     if (kerning != 0.0f) opts = opts.withKerningFactor (kerning);
     return juce::Font (opts);
+}
+
+inline juce::Font uiSemiBold (float h, float kerning = 0.0f)
+{
+    return makeStyledFont ("Segoe UI", h > 13.0f ? h * 1.12f : std::max (12.5f, h * 1.30f),
+                           "Semibold", kerning);
+}
+
+inline juce::Font sectionFont()
+{
+    return makeStyledFont ("Segoe UI", 12.5f, "Semibold", 0.04f);
+}
+
+inline juce::Font groupFont()
+{
+    return makeStyledFont ("Segoe UI", 12.5f, "Bold", 0.08f);
 }
 
 inline juce::Font uiFont (float h, bool bold = false, float kerning = 0.0f)
@@ -78,6 +146,10 @@ public:
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                            juce::Slider& slider) override;
 
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
+                           float sliderPos, float minSliderPos, float maxSliderPos,
+                           juce::Slider::SliderStyle style, juce::Slider& slider) override;
+
     juce::Label* createSliderTextBox (juce::Slider& slider) override;
 
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
@@ -107,12 +179,16 @@ public:
     float fontSize = 13.0f;
     bool bold = true;
     float kerning = 0.01f;
+    float textRightInset = 0.0f;
 
-    enum class Glyph { none, record, play, stop, speaker, close };
+    enum class Glyph { none, record, play, stop, speaker, close, calibrate, signal, dropdown,
+                       liveMuted, slotOne, slotTwo, keyboard, info, reset, save, liveBypass,
+                       loop, folder, download };
     Glyph glyph = Glyph::none;
 
     void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
                       bool shouldDrawButtonAsDown) override;
+    void mouseUp (const juce::MouseEvent& event) override;
 };
 
 class ConsoleSlider : public juce::Slider
@@ -132,6 +208,7 @@ class DisclosureButton : public juce::TextButton
 public:
     DisclosureButton (const juce::String& title, const juce::String& summary);
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    void setCollapsedSummary (juce::String summary);
 
 private:
     juce::String collapsedSummary;
@@ -173,6 +250,7 @@ public:
     void showReference (bool show) { referenceVisible = show; hoveredCurve = -1; repaint(); }
     void showDynamics (bool show) { dynamicsVisible = show; repaint(); }
     void showActivity (bool show) { activityVisible = show; repaint(); }
+    void setActiveModule (int module) { activeModule = module; repaint(); }
     bool isActivityVisible() const noexcept { return activityVisible; }
     bool isDynamicsVisible() const noexcept { return dynamicsVisible && ! referenceVisible; }
     void setCompareBefore (bool before) { compareBefore = before; repaint(); }
@@ -187,6 +265,7 @@ private:
     GuidedPrompt guided;
     bool referenceVisible = false;
     bool dynamicsVisible = true, compareBefore = false, activityVisible = false;
+    int activeModule = 0;
     int hoveredCurve = -1;
 };
 
@@ -206,6 +285,7 @@ public:
     void setResult (std::shared_ptr<const turdpolish::CalibrationResult> r);
     void setFailureText (const juce::String& text);
     void setGuided (const GuidedPrompt& p);
+    void setActiveModule (int module) { wave.setActiveModule (module); }
     void setLoudButtonLabels (const juce::String& captureLabel, const juce::String& analyzeLabel);
     void setCompareBefore (bool before);
     bool isBefore() const noexcept { return beforeMode; }
@@ -222,10 +302,8 @@ private:
     ConsoleButton retakeNoiseButton, retakeSpeechButton, loudButton, skipLoudButton;
     juce::ToggleButton dynamicsButton;
     ConsoleSlider amountSlider;
-    juce::ToggleButton bypassMatch;
     std::unique_ptr<juce::FileChooser> profileChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttach;
     juce::ToggleButton matchButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
     std::shared_ptr<const turdpolish::CalibrationResult> result;
@@ -243,23 +321,30 @@ public:
 
     void resized() override;
     void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
     void refresh();
     void setLoadEnabled (bool enabled) { loadButton.setEnabled (enabled); }
     void setQuickTestState (QuickTestState state);
     void setQuickTestEnabled (bool enabled) { quickTestEnabled = enabled; refresh(); }
     void setStatus (juce::String text, bool isError = false, double durationMs = 7000.0);
+    void attachHeaderControls (juce::Component& parent);
+    juce::ToggleButton& getHeaderMonitorControl();
+    ConsoleButton& getHeaderBypassControl() noexcept { return liveBypassButton; }
+    void markCalibrationSession();
     std::function<void()> onLoadWav;
     std::function<void()> onQuickTest;
+    std::function<void()> onReferenceSummaryClick;
 
 private:
     juce::Rectangle<int> waveBounds() const;
     void updateButtons (bool playing, bool hasSession);
 
     TurdPolishAudioProcessor& proc;
-    ConsoleButton playButton, loopButton, saveButton, loadButton, liveBypassButton, quickTestButton;
+    ConsoleButton playButton, loopButton, saveButton, loadButton, liveBypassButton, quickTestButton, referenceSummaryButton;
     ConsoleButton beforeButton, afterButton;
-    juce::ToggleButton liveMonitorButton, localMonitorButton, levelMatchButton;
+    juce::ToggleButton liveMonitorButton, localMonitorButton, levelMatchButton, referenceBypassButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> referenceBypassAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> liveBypassAttach;
 
@@ -271,6 +356,9 @@ private:
     bool lastSaving = false;
     bool privatePreviewActive = false;
     bool quickTestEnabled = true;
+    bool headerControlsAttached = false;
+    bool calibrationSession = false;
+    unsigned long long calibrationSessionSourceGeneration = 0;
     QuickTestState quickTestState = QuickTestState::ready;
     double privatePreviewStopAtMs = 0.0;
     juce::String statusText;
@@ -287,14 +375,17 @@ private:
 class MeterCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
-    MeterCard();
+    explicit MeterCard (TurdPolishAudioProcessor& processor);
     void setState (float inDb, float outDb, float grDb, float lufs, float tp);
     void setInputGuidance (bool noLiveInput, bool standalone);
+    void setActiveModule (int module);
     std::function<void()> onReset;
     void mouseDown (const juce::MouseEvent&) override { if (onReset) onReset(); }
     void paint (juce::Graphics& g) override;
 
 private:
+    TurdPolishAudioProcessor& proc;
+    int activeModule = 0;
     float inDb = -120.0f, outDb = -120.0f, grDb = 0.0f, lufs = -120.0f, truePeak = -120.0f;
 };
 
@@ -310,13 +401,21 @@ public:
     void removeEffect (int module);
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    bool keyPressed (const juce::KeyPress& key) override;
 
     juce::Rectangle<int> rowBounds (int module) const;
+    int getContentHeight() const noexcept;
+    void scrollSelectionIntoView();
+    void openOrderMenu() { showAddMenu(); }
 
 private:
     TurdPolishAudioProcessor& proc;
     bool effectsOnly = false;
     int selected = 0;
+    int dragModule = -1;
+    int dragOriginY = 0;
     std::array<bool, turdpolish::moduleCount> enabledCache {};
     turdpolish::ModuleOrder orderCache = turdpolish::defaultModuleOrder;
     void showAddMenu();
@@ -324,6 +423,64 @@ private:
     void setParameter (const char* id, float value);
     int rowHeight() const;
     bool groupVisible (int group) const;
+};
+
+class ChainStripViewport : public juce::Viewport
+{
+public:
+    explicit ChainStripViewport (const juce::String& name) : juce::Viewport (name) {}
+    void paintOverChildren (juce::Graphics& g) override;
+};
+
+class SignalChainBar : public CardComponent, public juce::SettableTooltipClient
+{
+public:
+    explicit SignalChainBar (TurdPolishAudioProcessor& proc);
+
+    std::function<void (int)> onSelect;
+    void setSelected (int module);
+    void refreshEnabledStates();
+    int getContentHeight() const noexcept { return 46; }
+    int getContentWidth() const;
+    void scrollSelectionIntoView();
+    void openOrderMenu();
+    void resetOrder();
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    juce::Rectangle<int> rowBounds (int module) const;
+    int selectedModule() const noexcept { return selected; }
+
+private:
+    TurdPolishAudioProcessor& proc;
+    int selected = (int) turdpolish::Module::gate;
+    int hoveredModule = -1;
+    int hoveredGap = -1;
+    int dragModule = -1;
+    int dropGap = -1;
+    bool dragging = false;
+    std::array<bool, turdpolish::moduleCount> enabledCache {};
+    std::array<bool, turdpolish::moduleCount> insertedCache {};
+    turdpolish::ModuleOrder orderCache = turdpolish::defaultModuleOrder;
+
+    int tabWidth (int module) const;
+    std::vector<int> visibleModules (int excluding = -1) const;
+    int gapAtX (int x) const;
+    int gapCentreX (int gap) const;
+    void setParameter (const char* id, float value);
+    void writeOrder (const turdpolish::ModuleOrder& order);
+    void moveModule (int module, int direction);
+    void moveModuleToGap (int module, int gap);
+    void insertModule (int module, int gap);
+    void removeModule (int module);
+    void showAddMenu (int gap);
 };
 
 class ChainOverview : public CardComponent
@@ -387,7 +544,7 @@ class CompressorCurve : public juce::Component, private juce::Timer
 public:
     explicit CompressorCurve (TurdPolishAudioProcessor&);
     void paint (juce::Graphics&) override;
-    static constexpr int height = 230;
+    static constexpr int height = 184;
 
 private:
     void timerCallback() override;
@@ -400,6 +557,25 @@ private:
     bool hasParams = false;
 };
 
+class DeEsserCurve : public juce::Component, private juce::Timer
+{
+public:
+    explicit DeEsserCurve (TurdPolishAudioProcessor&);
+    void paint (juce::Graphics&) override;
+    static constexpr int width = 430;
+    static constexpr int graphHeight = 66;
+    static constexpr int height = 94;
+
+private:
+    void timerCallback() override;
+    void refresh();
+
+    TurdPolishAudioProcessor& proc;
+    turdpolish::ChainParams params;
+    float liveGrDb = 0.0f;
+    bool hasParams = false;
+};
+
 class ModulePanel : public CardComponent
 {
 public:
@@ -408,7 +584,18 @@ public:
 
     void resized() override;
     void paint (juce::Graphics& g) override;
-    int getMinimumHeight() const noexcept { return 500 + (compressorCurve ? CompressorCurve::height + 12 : 0); }
+    int getMinimumHeight() const noexcept
+    {
+        if (visualEq) return 360;
+        const int rows = juce::jmax (1, ((int) controls.size() + cols - 1) / cols);
+        const int controlTop = group == "Pitch Correction" ? 118
+            : (group == "De-Esser" ? 74 : 94);
+        const int bottomReserve = group == "De-Esser" ? 8 : 24;
+        const int controlHeight = 112;
+        const int extraH = (compressorCurve != nullptr ? CompressorCurve::height + 10 : 0)
+                         + (deEsserCurve != nullptr ? DeEsserCurve::height + 4 : 0);
+        return controlTop + rows * controlHeight + (rows > 1 ? (rows - 1) * 8 : 0) + extraH + bottomReserve;
+    }
 
 private:
     struct Control
@@ -422,6 +609,7 @@ private:
 
     std::unique_ptr<VisualEq> visualEq;
     std::unique_ptr<CompressorCurve> compressorCurve;
+    std::unique_ptr<DeEsserCurve> deEsserCurve;
     juce::String group;
     juce::String description;
     juce::String enableParamId;
@@ -439,12 +627,13 @@ class FooterBar : public juce::Component
 {
 public:
     void setTexts (const juce::String& leftText, const juce::String& rightText,
-                   juce::Colour rightColour);
+                   juce::Colour rightColour, bool calibrationTakesCleared = false);
     void paint (juce::Graphics& g) override;
 
 private:
     juce::String left, right;
     juce::Colour rightColour { mfui::kAccent };
+    bool calibrationTakesCleared = false;
 };
 
 //==============================================================================
@@ -454,7 +643,7 @@ private:
 class CalibrationModal : public juce::Component
 {
 public:
-    enum class Mode { hidden, prep, countdown, recording, analyzing };
+    enum class Mode { hidden, prep, countdown, recording, takeManagement, analyzing };
 
     explicit CalibrationModal (TurdPolishAudioProcessor& proc);
 
@@ -462,6 +651,7 @@ public:
     std::function<void()> onSkip;
     std::function<void()> onStop;
     std::function<void()> onCancel;
+    std::function<void (int)> onTakeAction;
 
     void setState (Mode mode,
                    turdpolish::CalibrationTake take,
@@ -491,6 +681,7 @@ private:
     double animStartMs = 0.0;
 
     ConsoleButton readyButton, skipButton, stopButton, cancelButton, closeButton;
+    ConsoleButton retakeNoiseButton, retakeSpeechButton, captureLoudButton, skipLoudButton;
     juce::Rectangle<int> cardBounds;
 };
 
@@ -515,7 +706,7 @@ private:
     void confirmReset();
     void resetAllParameters();
     void choosePreset (bool save);
-    void savePresetToLibrary();
+    void savePresetToLibrary (int pinSlot = -1);
     void deleteUserPreset (const juce::File& file);
     std::vector<float> captureHistory() const;
     void pollHistory (double now);
@@ -550,6 +741,7 @@ private:
     void setCalibrateAnalyzing();
     void updatePresetView();
     void showPresetMenu();
+    void applyPinnedPresetSlot (int slot);
     void updatePanelVisibility();
     void setAnalysisExpanded (bool expanded);
     void revealPanel (const DisclosureButton&, int belowHeader);
@@ -575,9 +767,14 @@ private:
     juce::TooltipWindow tooltips;
     ConsolePage consolePage { *this };
     juce::Viewport consoleViewport { "TurdPolish controls" };
+    ChainStripViewport chainViewport { "Signal chain modules" };
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
-    ConsoleButton muteMicButton, micCheckButton, shortcutsButton;
+    std::array<ConsoleButton, 2> pinnedPresetButtons;
+    std::array<ConsoleButton, 2> pinnedPresetSaveButtons;
+    ConsoleButton muteMicButton, micCheckButton, shortcutsButton, utilityButton;
+    ConsoleButton chainGlobalButton, chainResetButton;
     juce::Label micStatusLabel;
+    juce::Label presetModifiedBadge;
     StandaloneMicStatus micStatus;
     double nextMicStatusRefresh = 0.0;
     std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
@@ -603,7 +800,11 @@ private:
     SessionBar sessionBar;
     DisclosureButton analysisHeader { "Analyze & compare", "Live graph, Before/After and Reference Match" };
     DisclosureButton processingHeader { "Sound controls", "Gate, EQ, compressor and more" };
-    ChainCard chain, effectsChain;
+    SignalChainBar chain;
+    ChainCard effectsChain;
+    CardComponent chainRailFrame;
+    juce::Label chainRailTitle;
+    ConsoleButton chainOrderButton;
     ChainOverview chainOverview;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;
@@ -618,6 +819,8 @@ private:
     bool calIsRecalibrate = false;
     juce::String calModalError;
     double resetFlashUntilMs = 0.0;
+    bool calibrationTakesWerePresent = false;
+    bool calibrationTakesInvalidated = false;
     bool beforeState = false;
     juce::uint64 paramSignature = 0;
     double paramDirtyAtMs = 0.0;

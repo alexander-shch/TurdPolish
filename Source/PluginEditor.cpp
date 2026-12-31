@@ -164,18 +164,6 @@ uint64_t computeParameterSignature (TurdPolishAudioProcessor& p)
     return h;
 }
 
-void drawGear (juce::Graphics& g, float cx, float cy, float r, juce::Colour c)
-{
-    g.setColour (c);
-    g.drawEllipse (cx - r * 0.48f, cy - r * 0.48f, r * 0.96f, r * 0.96f, 1.3f);
-    for (int i = 0; i < 8; ++i)
-    {
-        const float a = (float) i * juce::MathConstants<float>::twoPi / 8.0f;
-        g.drawLine (cx + std::sin (a) * r * 0.70f, cy - std::cos (a) * r * 0.70f,
-                    cx + std::sin (a) * r * 1.0f,  cy - std::cos (a) * r * 1.0f, 1.4f);
-    }
-}
-
 void drawDashedLine (juce::Graphics& g, float x0, float x1, float y, float dash, float gap, float thickness, juce::Colour c)
 {
     g.setColour (c);
@@ -188,7 +176,7 @@ void drawDashedLine (juce::Graphics& g, float x0, float x1, float y, float dash,
 KnobValueLabel::KnobValueLabel()
 {
     setJustificationType (juce::Justification::centred);
-    setFont (numFont (12.0f, true));
+    setFont (numFont (12.0f, false));
     setColour (juce::Label::textColourId, kText);
     setColour (juce::Label::backgroundColourId, kInset);
     setColour (juce::Label::outlineColourId, kInsetBorder);
@@ -202,7 +190,7 @@ KnobValueLabel::KnobValueLabel()
 void KnobValueLabel::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
-    const float radius = b.getHeight() * 0.5f;
+    const float radius = 6.0f;
     g.setColour (findColour (juce::Label::backgroundColourId));
     g.fillRoundedRectangle (b, radius);
     g.setColour (isBeingEdited() ? kAccent : findColour (juce::Label::outlineColourId));
@@ -249,23 +237,59 @@ juce::Rectangle<int> ConsoleLookAndFeel::getTooltipBounds (const juce::String& t
 
 void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                                           juce::Slider&)
+                                           juce::Slider& slider)
 {
-    const float size = std::min (58.0f, (float) std::min (width, height));
+    const float size = std::min (64.0f, (float) std::min (width, height));
+    // Keep the 64 px dial box at the top of the rotary area. The remaining
+    // reserved space is used by ModulePanel for the caption below the cap.
     const auto square = juce::Rectangle<float> ((float) x + ((float) width - size) * 0.5f,
-                                                (float) y + ((float) height - size) * 0.5f, size, size);
+                                                (float) y, size, size);
     const auto centre = square.getCentre();
-    const float radius = size * 0.5f;
-    const float thick = juce::jlimit (2.6f, 4.0f, radius * 0.13f);
-    const float arcR = radius - thick * 0.5f - 0.6f;
-    const float bodyR = std::max (4.0f, arcR - thick * 0.5f - 2.2f);
+    const float scale = size / 64.0f;
+    const float thick = juce::jlimit (2.4f, 3.5f, 3.5f * scale);
+    const float arcR = std::min (28.0f, size * 0.5f - 1.0f);
+    const float bodyR = std::min (22.0f, std::max (4.0f, arcR - thick * 0.5f - 2.0f));
+    const bool enabled = slider.isEnabled();
+    const bool hovered = enabled && slider.isMouseOverOrDragging();
+    const bool focused = enabled && slider.hasKeyboardFocus (false);
 
-    // knob body
-    g.setGradientFill (juce::ColourGradient::vertical (kControl.brighter (0.14f), square.getY(),
-                                                      kInset, square.getBottom()));
-    g.fillEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-    g.setColour (kCardBorder);
-    g.drawEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.0f);
+    // Layer a restrained bevel and face gradient inside the 44 px cap.
+    const auto cap = juce::Rectangle<float> (centre.x - bodyR, centre.y - bodyR,
+                                              bodyR * 2.0f, bodyR * 2.0f);
+    g.setColour (enabled ? kTrack : kBg);
+    g.fillEllipse (cap);
+    const auto face = cap.reduced (1.2f * scale);
+    const auto faceTop = enabled ? kControl.brighter (0.32f) : kControl;
+    const auto faceBottom = enabled ? kControl.darker (0.02f) : kBg;
+    g.setGradientFill (juce::ColourGradient (faceTop, centre.x - bodyR * 0.38f,
+                                              centre.y - bodyR * 0.48f,
+                                              faceBottom, centre.x + bodyR * 0.62f,
+                                              centre.y + bodyR * 0.72f, true));
+    g.fillEllipse (face);
+    g.setColour (enabled ? kCardBorder : kTrack);
+    g.drawEllipse (face, 0.9f * scale);
+    g.setColour (kText.withAlpha (enabled ? 0.08f : 0.025f));
+    g.drawEllipse (face.reduced (2.6f * scale), 0.7f * scale);
+    if (hovered || focused)
+    {
+        g.setColour (kAccent.withAlpha (focused ? 0.48f : 0.28f));
+        g.drawEllipse (cap.expanded (2.2f * scale), focused ? 1.5f * scale : 1.2f * scale);
+    }
+
+    // Subtle studio tick marks around the dial perimeter.
+    {
+        const float tickInner = arcR + 2.8f * scale;
+        const float tickOuter = arcR + 4.4f * scale;
+        g.setColour (kCardBorder.brighter (0.18f));
+        for (int ti = 0; ti <= 10; ++ti)
+        {
+            const float ta = rotaryStartAngle + ((float) ti / 10.0f) * (rotaryEndAngle - rotaryStartAngle);
+            const float sx = std::sin (ta), cy = -std::cos (ta);
+            g.drawLine (centre.x + sx * tickInner, centre.y + cy * tickInner,
+                        centre.x + sx * tickOuter, centre.y + cy * tickOuter,
+                        ti == 0 || ti == 5 || ti == 10 ? 1.2f * scale : 0.8f * scale);
+        }
+    }
 
     // outer arc track
     juce::Path track;
@@ -278,16 +302,58 @@ void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     {
         juce::Path value;
         value.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, rotaryStartAngle, angle, true);
-        g.setGradientFill (juce::ColourGradient::horizontal (kAccent, square.getX(),
-                                                            kAccentLight, square.getRight()));
+        g.setColour (enabled ? (hovered || focused ? kAccentLight : kAccent) : kTextMuted);
         g.strokePath (value, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    // thumb dot at the end of the value arc
+    // Radial indicator tick on the metallic dial cap aligned with the live angle.
+    {
+        const float sx = std::sin (angle), cy = -std::cos (angle);
+        juce::Path pointer;
+        pointer.startNewSubPath (centre.x + sx * (bodyR * 0.36f), centre.y + cy * (bodyR * 0.36f));
+        pointer.lineTo (centre.x + sx * (bodyR * 0.78f), centre.y + cy * (bodyR * 0.78f));
+        g.setColour (enabled ? kText : kTextMuted);
+        g.strokePath (pointer, juce::PathStrokeType (1.8f * scale, juce::PathStrokeType::curved,
+                                                     juce::PathStrokeType::rounded));
+    }
+
+    // The 4 px marker follows the live arc value.
     const juce::Point<float> p (centre.x + std::sin (angle) * arcR, centre.y - std::cos (angle) * arcR);
-    const float dotR = juce::jlimit (2.1f, 2.8f, thick * 0.68f);
-    g.setColour (kText);
+    const float dotR = 2.0f * scale;
+    g.setColour (enabled ? kText : kTextMuted);
     g.fillEllipse (p.x - dotR, p.y - dotR, dotR * 2.0f, dotR * 2.0f);
+}
+
+void ConsoleLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
+                                           float sliderPos, float minSliderPos, float maxSliderPos,
+                                           juce::Slider::SliderStyle style, juce::Slider& slider)
+{
+    if (! slider.isHorizontal())
+    {
+        juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos,
+                                                minSliderPos, maxSliderPos, style, slider);
+        return;
+    }
+
+    const float cy = (float) y + (float) height * 0.5f;
+    const auto track = juce::Rectangle<float> ((float) x, cy - 2.0f, (float) width, 4.0f);
+    g.setColour (kTrack);
+    g.fillRoundedRectangle (track, 2.0f);
+
+    const float endX = juce::jlimit (track.getX(), track.getRight(), sliderPos);
+    if (endX > track.getX() + 0.5f)
+    {
+        g.setColour (slider.isEnabled() ? kAccent : kTextMuted);
+        g.fillRoundedRectangle (track.withRight (endX), 2.0f);
+    }
+
+    const float thumbD = 14.0f;
+    const auto thumb = juce::Rectangle<float> (sliderPos - thumbD * 0.5f, cy - thumbD * 0.5f,
+                                               thumbD, thumbD);
+    g.setColour (slider.isEnabled() ? kText : kTextMuted);
+    g.fillEllipse (thumb);
+    g.setColour (kDark);
+    g.drawEllipse (thumb.reduced (1.0f), 2.0f);
 }
 
 juce::Label* ConsoleLookAndFeel::createSliderTextBox (juce::Slider& slider)
@@ -301,7 +367,7 @@ juce::Label* ConsoleLookAndFeel::createSliderTextBox (juce::Slider& slider)
     l->setColour (juce::Label::outlineColourId, slider.isColourSpecified (juce::Slider::textBoxOutlineColourId)
         ? slider.findColour (juce::Slider::textBoxOutlineColourId) : kInsetBorder);
     l->setJustificationType (juce::Justification::centred);
-    l->setFont (numFont (12.0f, true));
+    l->setFont (numFont (12.0f, false));
     l->setText (slider.getTextFromValue (slider.getValue()), juce::dontSendNotification);
     return l;
 }
@@ -320,7 +386,7 @@ void ConsoleLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton
 
     const float kr = ph - 4.0f;
     const float kx = on ? pill.getRight() - kr - 2.0f : pill.getX() + 2.0f;
-    g.setColour (on ? kDark : kTextSoft);
+    g.setColour (on ? juce::Colours::white : kTextSoft);
     g.fillEllipse (kx, pill.getY() + 2.0f, kr, kr);
 
     g.setColour (kTextSoft);
@@ -338,11 +404,12 @@ void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
                                        int, int, int, int, juce::ComboBox& box)
 {
     const auto b = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
+    const float corner = juce::jmin (6.0f, b.getHeight() * 0.5f);
     g.setColour (kInset);
-    g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
+    g.fillRoundedRectangle (b, corner);
     const bool focused = box.hasKeyboardFocus (true);
     g.setColour (focused ? kAccentLight : box.isMouseOver() ? kAccentDeep : kInsetBorder);
-    g.drawRoundedRectangle (b, b.getHeight() * 0.5f, focused ? 1.8f : 1.0f);
+    g.drawRoundedRectangle (b, corner, focused ? 1.8f : 1.0f);
 
     const auto arrow = juce::Rectangle<float> (b.getRight() - 22.0f, b.getCentreY() - 5.0f, 12.0f, 10.0f);
     juce::Path p;
@@ -412,29 +479,30 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
     const float corner = glyph == Glyph::close ? b.getHeight() * 0.5f
-                                              : std::max (radius, b.getHeight() * 0.47f);
+                                              : juce::jlimit (0.0f, juce::jmin (6.0f, b.getHeight() * 0.5f), radius);
     const bool on = getToggleState();
     const bool enabled = isEnabled();
     auto base = on ? onFill : fill;
-    if (highlighted && enabled && fill.getAlpha() > 0)
-        base = base.brighter (0.07f);
-    if (down && enabled)
-        base = base.darker (0.10f);
+    const bool primary = fill == kAccent || (on && onFill == kAccent);
     if (! enabled)
-        base = base.withMultipliedAlpha (0.32f);
+        base = kHover;
+    else if (down && primary)
+        base = kAccentDeep;
+    else if (highlighted && primary)
+        base = kAccentLight;
+    else if (highlighted && fill.getAlpha() > 0)
+        base = base.brighter (0.07f);
+    else if (down)
+        base = base.darker (0.10f);
 
     if (base.getAlpha() > 0)
     {
-        if (enabled && (on ? onFill : fill) == kAccent)
-            g.setGradientFill (juce::ColourGradient::horizontal (base, b.getX(),
-                                                                base.interpolatedWith (kAccentLight, 0.28f), b.getRight()));
-        else
-            g.setColour (base);
+        g.setColour (base);
         g.fillRoundedRectangle (b, corner);
     }
     if (border.getAlpha() > 0)
     {
-        g.setColour (enabled ? border : border.withMultipliedAlpha (0.5f));
+        g.setColour (enabled ? border : kCardBorder.withMultipliedAlpha (0.6f));
         g.drawRoundedRectangle (b, corner, 1.0f);
     }
     if (enabled && hasKeyboardFocus (false))
@@ -442,8 +510,95 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.setColour (kAccentLight);
         g.drawRoundedRectangle (b.reduced (1.0f), corner - 1.0f, 1.0f);
     }
-    const auto ink = enabled ? (on ? onTextColour : textColour) : textColour.withMultipliedAlpha (0.35f);
+    const auto ink = enabled ? (on ? onTextColour : textColour) : kTextMuted.withMultipliedAlpha (0.6f);
+    const auto font = uiFont (fontSize, bold, kerning);
     g.setColour (ink);
+    if (glyph == Glyph::liveMuted)
+    {
+        g.setColour (fill);
+        g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
+        g.setColour (enabled ? border : kCardBorder.withMultipliedAlpha (0.6f));
+        g.drawRoundedRectangle (b, b.getHeight() * 0.5f, 1.0f);
+
+        auto segments = b.reduced (2.0f);
+        const int halfWidth = juce::roundToInt (segments.getWidth() * 0.5f);
+        auto live = segments.removeFromLeft ((float) halfWidth);
+        auto muted = segments;
+        auto active = on ? muted : live;
+        g.setColour (enabled ? onFill : kHover);
+        g.fillRoundedRectangle (active, active.getHeight() * 0.5f);
+        g.setFont (uiFont (fontSize, true));
+        const auto drawState = [&] (juce::Rectangle<float> segment, const juce::String& label,
+                                    bool selected, bool drawMuteSlash)
+        {
+            const auto stateInk = enabled
+                ? (selected ? onTextColour : kTextSoft) : kTextMuted;
+            const float labelWidth = juce::GlyphArrangement::getStringWidth (uiFont (fontSize, true), label);
+            const float contentWidth = 8.0f + 4.0f + labelWidth;
+            const float iconX = segment.getCentreX() - contentWidth * 0.5f;
+            const float cy = segment.getCentreY();
+            g.setColour (stateInk);
+            g.drawRoundedRectangle (iconX + 1.0f, cy - 4.0f, 5.0f, 7.0f, 2.0f, 1.1f);
+            g.drawLine (iconX + 0.4f, cy + 0.5f, iconX + 0.4f, cy + 2.2f, 1.1f);
+            g.drawLine (iconX + 6.6f, cy + 0.5f, iconX + 6.6f, cy + 2.2f, 1.1f);
+            g.drawLine (iconX + 0.4f, cy + 2.2f, iconX + 6.6f, cy + 2.2f, 1.1f);
+            g.drawLine (iconX + 0.4f, cy + 3.8f, iconX + 6.6f, cy + 3.8f, 1.1f);
+            if (drawMuteSlash)
+                g.drawLine (iconX + 0.2f, cy - 5.0f, iconX + 7.0f, cy + 5.0f, 1.2f);
+            g.drawText (label, juce::Rectangle<float> (iconX + 12.0f, segment.getY(),
+                                                       labelWidth + 1.0f, segment.getHeight()),
+                        juce::Justification::centredLeft, false);
+        };
+        drawState (live, "Live", ! on, false);
+        drawState (muted, "Muted", on, true);
+        if (enabled && hasKeyboardFocus (false))
+        {
+            g.setColour (kAccentLight);
+            g.drawRoundedRectangle (b.reduced (1.0f), b.getHeight() * 0.5f - 1.0f, 1.0f);
+        }
+        return;
+    }
+    if (glyph == Glyph::liveBypass)
+    {
+        const float pw = 34.0f, ph = 18.0f;
+        const auto area = getLocalBounds().toFloat();
+        const auto pill = juce::Rectangle<float> (area.getX(), area.getCentreY() - ph * 0.5f, pw, ph);
+        const auto trackFill = on ? kAccent : kTrack;
+        g.setColour (enabled ? (down ? trackFill.darker (0.18f) : highlighted ? trackFill.brighter (0.13f) : trackFill)
+                             : kTrack.withAlpha (0.6f));
+        g.fillRoundedRectangle (pill, ph * 0.5f);
+        const float thumbX = on ? pill.getRight() - 16.0f : pill.getX() + 2.0f;
+        g.setColour (enabled ? (on ? juce::Colours::white : kTextSoft) : kTextMuted);
+        g.fillEllipse (thumbX, pill.getY() + 2.0f, 14.0f, 14.0f);
+        g.setColour (enabled ? kTextSoft : kTextMuted);
+        drawCentredInk (g, uiFont (12.0f, false), getButtonText(),
+                        juce::Rectangle<float> (pill.getRight() + 8.0f, area.getY(),
+                                                area.getWidth() - pw - 8.0f, area.getHeight()),
+                        juce::Justification::centredLeft);
+        if (enabled && hasKeyboardFocus (false))
+        {
+            g.setColour (kAccentLight);
+            g.drawRoundedRectangle (area.reduced (0.5f), 6.0f, 1.5f);
+        }
+        return;
+    }
+    if (glyph == Glyph::slotOne || glyph == Glyph::slotTwo)
+    {
+        const auto numberBox = juce::Rectangle<float> (b.getX() + 6.0f, b.getCentreY() - 8.0f,
+                                                        16.0f, 16.0f);
+        g.setColour (on ? kAmberBg : kInset);
+        g.fillRoundedRectangle (numberBox, 4.0f);
+        g.setColour (on ? kAmberBorder : kCardBorder);
+        g.drawRoundedRectangle (numberBox, 4.0f, 1.0f);
+        g.setColour (ink);
+        g.setFont (uiFont (9.0f, true));
+        g.drawText (glyph == Glyph::slotOne ? "1" : "2", numberBox,
+                    juce::Justification::centred, false);
+        const auto textBounds = b.withTrimmedLeft (26.0f)
+                                 .withTrimmedRight (textRightInset > 0.0f ? textRightInset : 5.0f);
+        drawCentredInk (g, font, getButtonText(), textBounds, juce::Justification::centredLeft);
+        return;
+    }
     if (glyph == Glyph::close)
     {
         const auto centre = b.getCentre();
@@ -457,16 +612,34 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
                                                   juce::PathStrokeType::rounded));
         return;
     }
-    const auto font = uiFont (fontSize, bold, kerning);
+    if (glyph == Glyph::dropdown)
+    {
+        auto textBounds = b.reduced (8.0f, 0.0f);
+        textBounds.setWidth (juce::jmax (0.0f, textBounds.getWidth() - textRightInset));
+        drawCentredInk (g, font, getButtonText(), textBounds, juce::Justification::centredLeft);
+        const float cx = b.getRight() - 13.0f;
+        const float cy = b.getCentreY();
+        juce::Path caret;
+        caret.startNewSubPath (cx - 3.0f, cy - 1.5f);
+        caret.lineTo (cx, cy + 1.5f);
+        caret.lineTo (cx + 3.0f, cy - 1.5f);
+        g.setColour (ink);
+        g.strokePath (caret, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
+        return;
+    }
     if (glyph == Glyph::none)
     {
-        drawCentredInk (g, font, getButtonText(), b.reduced (6.0f, 0.0f));
+        auto textBounds = b.reduced (6.0f, 0.0f);
+        textBounds.setWidth (juce::jmax (0.0f, textBounds.getWidth() - textRightInset));
+        drawCentredInk (g, font, getButtonText(), textBounds);
         return;
     }
 
     const float textW = juce::GlyphArrangement::getStringWidth (font, getButtonText());
-    const float iconW = glyph == Glyph::speaker ? 18.0f : 10.0f;
-    const float gap = glyph == Glyph::speaker ? 8.0f : 7.0f;
+    const bool iconOnlySave = glyph == Glyph::save && getButtonText().isEmpty();
+    const float iconW = glyph == Glyph::speaker ? 18.0f : (iconOnlySave ? 12.0f : 11.0f);
+    const float gap = glyph == Glyph::speaker ? 8.0f : (iconOnlySave ? 0.0f : 6.0f);
     const float total = iconW + gap + textW;
     const float x0 = ((float) getWidth() - total) * 0.5f;
     const float cy = (float) getHeight() * 0.5f;
@@ -483,6 +656,105 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     else if (glyph == Glyph::stop)
     {
         g.fillRoundedRectangle (x0 + 0.5f, cy - 4.0f, 8.0f, 8.0f, 1.5f);
+    }
+    else if (glyph == Glyph::calibrate)
+    {
+        juce::Path pulse;
+        pulse.startNewSubPath (x0 + 0.4f, cy);
+        pulse.lineTo (x0 + 2.5f, cy);
+        pulse.lineTo (x0 + 4.1f, cy - 4.2f);
+        pulse.lineTo (x0 + 6.0f, cy + 4.0f);
+        pulse.lineTo (x0 + 7.7f, cy - 1.7f);
+        pulse.lineTo (x0 + 9.8f, cy - 1.7f);
+        g.strokePath (pulse, juce::PathStrokeType (1.45f, juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
+    }
+    else if (glyph == Glyph::signal)
+    {
+        g.drawLine (x0 + 1.5f, cy + 3.5f, x0 + 1.5f, cy - 3.5f, 1.5f);
+        g.drawLine (x0 + 5.0f, cy + 5.0f, x0 + 5.0f, cy - 5.0f, 1.5f);
+        g.drawLine (x0 + 8.5f, cy + 2.5f, x0 + 8.5f, cy - 2.5f, 1.5f);
+    }
+    else if (glyph == Glyph::keyboard)
+    {
+        g.drawRoundedRectangle (x0 + 0.5f, cy - 4.5f, 10.0f, 9.0f, 1.4f, 1.2f);
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 3; ++col)
+                g.fillRoundedRectangle (x0 + 2.0f + col * 2.8f, cy - 2.8f + row * 2.7f,
+                                        1.6f, 1.2f, 0.3f);
+    }
+    else if (glyph == Glyph::info)
+    {
+        g.drawEllipse (x0 + 0.7f, cy - 4.5f, 9.0f, 9.0f, 1.2f);
+        g.setFont (uiFont (8.5f, true));
+        g.drawText ("i", juce::Rectangle<float> (x0 + 0.5f, cy - 5.2f, 9.4f, 10.4f),
+                    juce::Justification::centred, false);
+    }
+    else if (glyph == Glyph::reset)
+    {
+        juce::Path arc;
+        arc.addCentredArc (x0 + 5.5f, cy, 4.0f, 4.0f, 0.0f,
+                           juce::MathConstants<float>::pi * 0.20f,
+                           juce::MathConstants<float>::pi * 1.78f, true);
+        g.strokePath (arc, juce::PathStrokeType (1.25f, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+        juce::Path arrow;
+        arrow.addTriangle (x0 + 1.0f, cy - 3.8f, x0 + 4.8f, cy - 4.8f, x0 + 3.4f, cy - 1.0f);
+        g.fillPath (arrow);
+    }
+    else if (glyph == Glyph::save)
+    {
+        g.drawRoundedRectangle (x0 + 1.0f, cy - 5.0f, 9.0f, 10.0f, 1.0f, 1.2f);
+        g.drawRoundedRectangle (x0 + 3.0f, cy - 4.2f, 5.0f, 3.2f, 0.6f, 0.9f);
+        g.fillRoundedRectangle (x0 + 3.0f, cy + 1.0f, 5.0f, 3.0f, 0.6f);
+    }
+    else if (glyph == Glyph::loop)
+    {
+        juce::Path p;
+        p.startNewSubPath (x0 + 1.0f, cy - 1.5f);
+        p.lineTo (x0 + 1.0f, cy - 2.8f);
+        p.quadraticTo (x0 + 1.0f, cy - 3.8f, x0 + 2.5f, cy - 3.8f);
+        p.lineTo (x0 + 8.5f, cy - 3.8f);
+        p.startNewSubPath (x0 + 6.8f, cy - 5.6f);
+        p.lineTo (x0 + 9.0f, cy - 3.8f);
+        p.lineTo (x0 + 6.8f, cy - 2.0f);
+        p.startNewSubPath (x0 + 10.0f, cy + 1.5f);
+        p.lineTo (x0 + 10.0f, cy + 2.8f);
+        p.quadraticTo (x0 + 10.0f, cy + 3.8f, x0 + 8.5f, cy + 3.8f);
+        p.lineTo (x0 + 2.5f, cy + 3.8f);
+        p.startNewSubPath (x0 + 4.2f, cy + 2.0f);
+        p.lineTo (x0 + 2.0f, cy + 3.8f);
+        p.lineTo (x0 + 4.2f, cy + 5.6f);
+        g.strokePath (p, juce::PathStrokeType (1.25f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
+    }
+    else if (glyph == Glyph::folder)
+    {
+        juce::Path p;
+        p.startNewSubPath (x0 + 0.8f, cy - 3.6f);
+        p.lineTo (x0 + 4.2f, cy - 3.6f);
+        p.lineTo (x0 + 5.4f, cy - 2.2f);
+        p.lineTo (x0 + 10.2f, cy - 2.2f);
+        p.lineTo (x0 + 10.2f, cy + 4.2f);
+        p.lineTo (x0 + 0.8f, cy + 4.2f);
+        p.closeSubPath();
+        g.strokePath (p, juce::PathStrokeType (1.25f, juce::PathStrokeType::mitered,
+                                               juce::PathStrokeType::rounded));
+    }
+    else if (glyph == Glyph::download)
+    {
+        juce::Path p;
+        p.startNewSubPath (x0 + 5.5f, cy - 4.8f);
+        p.lineTo (x0 + 5.5f, cy + 1.8f);
+        p.startNewSubPath (x0 + 3.0f, cy - 0.6f);
+        p.lineTo (x0 + 5.5f, cy + 2.0f);
+        p.lineTo (x0 + 8.0f, cy - 0.6f);
+        p.startNewSubPath (x0 + 1.0f, cy + 1.8f);
+        p.lineTo (x0 + 1.0f, cy + 4.6f);
+        p.lineTo (x0 + 10.0f, cy + 4.6f);
+        p.lineTo (x0 + 10.0f, cy + 1.8f);
+        g.strokePath (p, juce::PathStrokeType (1.25f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
     }
     else if (glyph == Glyph::speaker)
     {
@@ -521,12 +793,18 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
                     juce::Justification::centredLeft);
 }
 
+void ConsoleButton::mouseUp (const juce::MouseEvent& event)
+{
+    if (glyph == Glyph::liveMuted && isEnabled() && event.mouseWasClicked())
+        setToggleState (event.getPosition().x < getWidth() / 2, juce::dontSendNotification);
+    juce::TextButton::mouseUp (event);
+}
+
 //==============================================================================
 void CardComponent::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
-    g.setGradientFill (juce::ColourGradient::vertical (kCard.interpolatedWith (kControl, 0.35f), b.getY(),
-                                                      kCard, b.getBottom()));
+    g.setColour (kCard);
     g.fillRoundedRectangle (b, kCardRadius);
     g.setColour (kCardBorder);
     g.drawRoundedRectangle (b, kCardRadius, 1.0f);
@@ -541,18 +819,26 @@ DisclosureButton::DisclosureButton (const juce::String& title, const juce::Strin
     setDescription (summary);
 }
 
+void DisclosureButton::setCollapsedSummary (juce::String summary)
+{
+    if (collapsedSummary == summary) return;
+    collapsedSummary = std::move (summary);
+    setDescription (collapsedSummary);
+    repaint();
+}
+
 void DisclosureButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto box = getLocalBounds().toFloat().reduced (0.5f);
     const bool expanded = getToggleState();
     const bool focused = hasKeyboardFocus (false);
     g.setColour (down ? kInset : (highlighted || expanded ? kControl : kCard));
-    g.fillRoundedRectangle (box, 13.0f);
+    g.fillRoundedRectangle (box, kCardRadius);
     g.setColour (focused ? kAccent : kCardBorder);
-    g.drawRoundedRectangle (box, 13.0f, focused ? 1.5f : 1.0f);
+    g.drawRoundedRectangle (box, kCardRadius, focused ? 1.5f : 1.0f);
 
-    auto content = getLocalBounds().reduced (15, 0);
-    const auto icon = content.removeFromLeft (24).toFloat().withSizeKeepingCentre (9.0f, 9.0f);
+    auto content = getLocalBounds().reduced (14, 0);
+    const auto icon = content.removeFromLeft (20).toFloat().withSizeKeepingCentre (9.0f, 9.0f);
     juce::Path chevron;
     if (expanded)
     {
@@ -570,12 +856,13 @@ void DisclosureButton::paintButton (juce::Graphics& g, bool highlighted, bool do
     g.strokePath (chevron, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     g.setColour (kText);
-    g.setFont (uiFont (15.0f, true));
-    g.drawText (getButtonText(), content.removeFromLeft (184), juce::Justification::centredLeft);
+    g.setFont (sectionFont());
+    g.drawText (getButtonText().toUpperCase(), content.removeFromLeft (200),
+                juce::Justification::centredLeft, false);
     if (! expanded)
     {
         g.setColour (kTextDim);
-        g.setFont (uiFont (12.0f));
+        g.setFont (makeFont ("Segoe UI", 10.5f, false));
         g.drawFittedText (collapsedSummary, content, juce::Justification::centredRight, 1);
     }
 }
@@ -746,7 +1033,7 @@ void WaveformView::paint (juce::Graphics& g)
             g.fillEllipse (pill.getX() + 9.0f, pill.getCentreY() - 3.0f, 6.0f, 6.0f);
             g.setFont (capsFont (9.5f));
             g.drawText ("ANALYZING", (int) pill.getX() + 21, (int) pill.getY(), 88, (int) pill.getHeight(),
-                        juce::Justification::centredLeft, false);
+                        juce::Justification::centredLeft, 1);
             g.setColour (kTextDim);
             g.setFont (uiFont (12.0f));
             g.drawText ("Measuring takes and rendering the session...", inner.toNearestInt(),
@@ -872,9 +1159,13 @@ void WaveformView::paint (juce::Graphics& g)
     {
         const auto params = proc.getDisplayedChainParams();
         const auto history = proc.getDynamicsHistory();
-        const bool gateOn = ! compareBefore && params.gateEnabled;
-        const bool compOn = ! compareBefore && params.compEnabled;
-        const juce::Colour gateColour = kAmber, compColour (0xffb49aff);
+        const bool globalSelected = activeModule == moduleCount;
+        const bool gateOn = ! compareBefore && params.gateEnabled
+            && (activeModule == (int) Module::gate || globalSelected);
+        const bool compOn = ! compareBefore && params.compEnabled
+            && (activeModule == (int) Module::compressor || globalSelected);
+        const bool deEssSelected = activeModule == (int) Module::deEsser;
+        const juce::Colour gateColour = kAmber, compColour = kSignalBlue;
         auto graph = inner.reduced (0, 3);
         graph.removeFromTop (gateOn ? 43.0f : 24.0f);
         graph.removeFromLeft (42);
@@ -908,6 +1199,12 @@ void WaveformView::paint (juce::Graphics& g)
             label ("Ratio " + juce::String (params.compRatio, 1) + ":1", 87, compColour);
             label (juce::String (proc.getCompGrDb(), 1) + " dB reduction", 108, compColour);
         }
+        if (deEssSelected)
+        {
+            label ("Sibilance band " + juce::String (params.deessFreq, 0) + " Hz", 190, kSignalBlue);
+            label ("Threshold " + juce::String (params.deessThresholdDb, 1) + " dB", 150, kSignalBlue);
+            label (params.deessEnabled ? "Enabled" : "Disabled", 72, params.deessEnabled ? kStatusOk : kTextDim);
+        }
 
         const float closeDb = params.gateThresholdDb - params.gateCloseOffsetDb;
         if (gateOn)
@@ -924,7 +1221,9 @@ void WaveformView::paint (juce::Graphics& g)
             legend = legendArea.withTrimmedTop (20).withHeight (19);
             label (juce::String ("Gate ") + gateStatus + kDot
                    + juce::String (proc.getGateReductionDb(), 1) + " dB reduction", 245, gateColour);
-            label ("Opens at " + juce::String (params.gateThresholdDb, 1) + " dB", 142, gateColour);
+            label ("Opens at " + juce::String (params.gateThresholdDb, 1) + " dB"
+                   + (params.eqEnabled ? kDot + "HPF " + juce::String (params.hpfHz, 0) + " Hz" : juce::String()),
+                   220, gateColour);
             label ("Closes below " + juce::String (closeDb, 1) + " dB", 170, kTextDim);
         }
 
@@ -1124,18 +1423,15 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
     amountAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         proc.getAPVTS(), pid::referenceAmount, amountSlider);
     addAndMakeVisible (amountSlider);
-    bypassMatch.setButtonText ("Bypass");
-    bypassMatch.setTooltip ("Bypass the reference overlay and hear the calibrated chain");
-    bypassAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        proc.getAPVTS(), pid::referenceBypass, bypassMatch);
-    addAndMakeVisible (bypassMatch);
-
     matchButton.setButtonText ("Level match");
     matchButton.setWantsKeyboardFocus (true);
     matchButton.setTooltip (levelMatchHelp);
     matchAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::compareMatch, matchButton);
     addAndMakeVisible (matchButton);
+    beforeBtn.setVisible (false);
+    afterBtn.setVisible (false);
+    matchButton.setVisible (false);
 
     auto setupGuided = [this] (ConsoleButton& b, const juce::String& text, juce::Colour fill,
                                juce::Colour textCol, juce::Colour borderCol, int action)
@@ -1191,18 +1487,15 @@ void AnalyzerCard::chooseProfile (bool save)
 
 void AnalyzerCard::resized()
 {
-    beforeBtn.setBounds (112, 18, 68, 28);
-    afterBtn.setBounds (182, 18, 46, 28);
-    matchButton.setBounds (244, 18, 132, 28);
-    curveButton.setBounds (388, 18, 70, 28);
-    profileButton.setBounds (466, 18, 64, 28);
-    amountSlider.setBounds (536, 18, std::max (80, getWidth()-536-96), 28);
-    bypassMatch.setBounds (getWidth()-88, 18, 76, 28);
-    dynamicsButton.setBounds (142, 59, 120, 22);
-    activityButton.setBounds (272, 59, 92, 22);
+    curveButton.setBounds (16, 15, 70, 28);
+    profileButton.setBounds (92, 15, 64, 28);
+    dynamicsButton.setBounds (162, 15, 102, 28);
+    activityButton.setBounds (270, 15, 86, 28);
+    amountSlider.setBounds (364, 15, std::max (80, getWidth() - 380), 28);
 
-    const int statsH = 56;
-    wave.setBounds (16, 84, getWidth() - 32, std::max (80, getHeight() - 84 - 16 - statsH - 8));
+    constexpr int statsH = 48;
+    wave.setBounds (16, 53, getWidth() - 32,
+                    std::max (72, getHeight() - 53 - 12 - statsH - 8));
 
     // Guided loud-take choice buttons sit along the bottom of the waveform overlay.
     const auto wb = wave.getBounds();
@@ -1285,26 +1578,6 @@ void AnalyzerCard::paint (juce::Graphics& g)
     CardComponent::paint (g);
     const int w = getWidth(), h = getHeight();
 
-    // --- A/B row ---
-    g.setFont (capsFont (10.0f));
-    g.setColour (kTextDim);
-    g.drawText ("A/B COMPARE", 16, 18, 92, 28, juce::Justification::centredLeft, false);
-
-    const auto seg = juce::Rectangle<float> (110.0f, 16.0f, 120.0f, 32.0f);
-    g.setColour (kInset);
-    g.fillRoundedRectangle (seg, 16.0f);
-    g.setColour (kCardBorder);
-    g.drawRoundedRectangle (seg.reduced (0.5f), 16.0f, 1.0f);
-
-    g.setFont (uiFont (12.0f));
-    g.setColour (kTextDim);
-    // Match amount and bypass controls occupy the right side of the A/B row.
-
-    // --- analyzer header ---
-    g.setFont (capsFont (10.0f));
-    g.setColour (kTextDim);
-    g.drawText ("INPUT ANALYZER", 16, 62, 180, 16, juce::Justification::centredLeft, false);
-
     juce::String indText;
     juce::Colour indCol;
     if (guided.stage == GuidedPrompt::analyzing)
@@ -1339,16 +1612,15 @@ void AnalyzerCard::paint (juce::Graphics& g)
         const float textX = (float) w - 16.0f - tw;
         g.setFont (indFont);
         g.setColour (indCol);
-        g.drawText (indText, (int) textX, 62, (int) tw + 4, 16, juce::Justification::centredLeft, false);
-        g.fillEllipse (textX - 12.0f, 67.0f, 6.0f, 6.0f);
+        g.drawText (indText, (int) textX, 41, (int) tw + 4, 12, juce::Justification::centredLeft, false);
+        g.fillEllipse (textX - 12.0f, 44.0f, 5.0f, 5.0f);
     }
 
-    // --- stats row (or the guided-calibration prompt in the same space) ---
-    const int statsH = 56;
-    const int statsTop = h - 16 - statsH;
+    constexpr int statsH = 48;
+    const int statsTop = h - 12 - statsH;
     const int regionX = 16;
     const int regionR = w - 16;
-    const int colW = std::max (70, (regionR - regionX) / 3);
+    const int colW = std::max (70, (regionR - regionX) / 4);
 
     if (guided.stage != GuidedPrompt::off)
     {
@@ -1362,34 +1634,37 @@ void AnalyzerCard::paint (juce::Graphics& g)
     }
     else if (result != nullptr && result->valid && result->hasMeasuredLevels)
     {
-        struct Stat { const char* label; juce::String value; const char* unit; };
-        const Stat stats[3] = { { "CAPTURED ROOM NOISE", juce::String (result->noiseFloorDb, 1), "dBFS" },
-                                { "CAPTURED SPEECH", juce::String (result->speechLevelDb, 1), "dBFS" },
-                                { "CALIBRATION SNR", juce::String (result->snrDb, 1), "dB" } };
+        const auto* amount = proc.getAPVTS().getRawParameterValue (pid::referenceAmount);
+        const bool refActive = proc.hasReferenceMatch()
+            && proc.getAPVTS().getRawParameterValue (pid::referenceBypass)->load() < 0.5f;
+        const juce::String refText = proc.hasReferenceMatch()
+            ? juce::String (amount != nullptr ? amount->load() : 0.0f, 0) + "%" + kDot + (refActive ? "Active" : "Bypassed")
+            : "Not set";
+        struct Stat { const char* label; juce::String value; };
+        const Stat stats[4] = {
+            { "NOISE FLOOR", juce::String (result->noiseFloorDb, 1) + " dBFS" },
+            { "SPEECH LEVEL", juce::String (result->speechLevelDb, 1) + " dBFS" },
+            { "CALIBRATION SNR", juce::String (result->snrDb, 1) + " dB" },
+            { "REFERENCE MATCH", refText }
+        };
 
         const auto lblFont = capsFont (9.5f);
-        const auto valFont = numFont (19.0f, true);
-        const auto unitFont = numFont (11.5f, false);
-        for (int i = 0; i < 3; ++i)
+        const auto valFont = numFont (11.5f, false);
+        for (int i = 0; i < 4; ++i)
         {
             const int x = regionX + i * colW;
             g.setFont (lblFont);
             g.setColour (kTextDim);
             g.drawText (stats[i].label, x, statsTop, colW - 12, 14, juce::Justification::centredLeft, false);
-
-            const float vw = textW (valFont, stats[i].value);
             g.setFont (valFont);
-            g.setColour (kText);
-            g.drawText (stats[i].value, x, statsTop + 17, (int) vw + 6, 28, juce::Justification::centredLeft, false);
+            g.setColour (i == 3 && refActive ? kStatusOk : kText);
+            g.drawFittedText (stats[i].value, x, statsTop + 16, colW - 12, 22,
+                              juce::Justification::centredLeft, 1);
 
-            g.setFont (unitFont);
-            g.setColour (kTextDim);
-            g.drawText (stats[i].unit, x + (int) vw + 7, statsTop + 26, 64, 18, juce::Justification::centredLeft, false);
-
-            if (i < 2)
+            if (i < 3)
             {
                 g.setColour (kCardBorder);
-                g.fillRect (x + colW - 12, statsTop + 4, 1, 42);
+                g.fillRect (x + colW - 12, statsTop + 4, 1, 34);
             }
         }
     }
@@ -1439,7 +1714,7 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
         }
         refresh();
     };
-    playButton.radius = 8.0f;
+    playButton.radius = 6.0f;
     playButton.fontSize = 12.5f;
     playButton.fill = kAccent;
     playButton.onFill = kAccent;
@@ -1459,7 +1734,7 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     quickTestButton.textColour = kText;
     quickTestButton.onFill = kAccentFill;
     quickTestButton.onTextColour = kAccent;
-    quickTestButton.radius = 8.0f;
+    quickTestButton.radius = 6.0f;
     quickTestButton.fontSize = 11.5f;
     quickTestButton.setTooltip (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
         ? "Record up to five seconds for private Before/After playback. No calibration or WAV files are needed."
@@ -1472,13 +1747,14 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
         proc.setSessionLoop (! proc.isSessionLoop());
         refresh();
     };
-    loopButton.radius = 8.0f;
-    loopButton.fontSize = 12.0f;
+    loopButton.radius = 6.0f;
+    loopButton.fontSize = 11.5f;
     loopButton.fill = kControl;
     loopButton.onFill = kAccentFill;
     loopButton.border = kCardBorder;
     loopButton.textColour = kTextSoft;
     loopButton.onTextColour = kAccent;
+    loopButton.glyph = ConsoleButton::Glyph::loop;
     loopButton.setButtonText ("Loop");
     addAndMakeVisible (loopButton);
 
@@ -1499,11 +1775,12 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
         }
         refresh();
     };
-    saveButton.radius = 8.0f;
-    saveButton.fontSize = 12.0f;
+    saveButton.radius = 6.0f;
+    saveButton.fontSize = 11.5f;
     saveButton.fill = kControl;
     saveButton.border = kCardBorder;
     saveButton.textColour = kText;
+    saveButton.glyph = ConsoleButton::Glyph::download;
     saveButton.setButtonText ("Save WAVs");
     saveButton.setEnabled (false);
     addAndMakeVisible (saveButton);
@@ -1512,7 +1789,9 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     loadButton.setTooltip ("Load a saved raw mic WAV for A/B playback or Reference Match.");
     loadButton.fill = kControl;
     loadButton.border = kCardBorder;
-    loadButton.fontSize = 12.0f;
+    loadButton.radius = 6.0f;
+    loadButton.fontSize = 11.5f;
+    loadButton.glyph = ConsoleButton::Glyph::folder;
     loadButton.onClick = [this] { if (onLoadWav) onLoadWav(); };
     addAndMakeVisible (loadButton);
 
@@ -1520,12 +1799,13 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     {
         button.setButtonText (label);
         button.setComponentID (before ? "session-before" : "session-after");
-        button.fill = kControl;
-        button.border = kCardBorder;
+        button.fill = juce::Colours::transparentBlack;
+        button.border = juce::Colours::transparentBlack;
         button.textColour = kTextSoft;
-        button.onFill = before ? kAmber : kAccent;
+        button.onFill = kAccent;
         button.onTextColour = kDark;
-        button.fontSize = 12.0f;
+        button.radius = 5.0f;
+        button.fontSize = 11.0f;
         button.setTooltip (before ? "Hear the raw microphone signal." : "Hear the processed signal.");
         button.onClick = [this, before]
         {
@@ -1547,6 +1827,28 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     matchAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::compareMatch, levelMatchButton);
     addAndMakeVisible (levelMatchButton);
+    referenceBypassButton.setButtonText ("Bypass");
+    referenceBypassButton.setComponentID ("session-reference-bypass");
+    referenceBypassButton.setTooltip ("Bypass Reference Match and hear the calibrated chain.");
+    referenceBypassButton.setWantsKeyboardFocus (true);
+    referenceBypassAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        proc.getAPVTS(), pid::referenceBypass, referenceBypassButton);
+    addChildComponent (referenceBypassButton);
+    referenceSummaryButton.setButtonText ("Open");
+    referenceSummaryButton.setComponentID ("session-reference-open");
+    referenceSummaryButton.setTitle ("Open Reference Match settings");
+    referenceSummaryButton.setTooltip ("Open Reference Match, live scope, and calibration analysis controls.");
+    referenceSummaryButton.setWantsKeyboardFocus (true);
+    referenceSummaryButton.fill = kControl;
+    referenceSummaryButton.border = kCardBorder;
+    referenceSummaryButton.textColour = kTextSoft;
+    referenceSummaryButton.radius = 5.0f;
+    referenceSummaryButton.fontSize = 9.0f;
+    referenceSummaryButton.onClick = [this]
+    {
+        if (onReferenceSummaryClick) onReferenceSummaryClick();
+    };
+    addAndMakeVisible (referenceSummaryButton);
 
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (! standalone)
@@ -1577,45 +1879,97 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     liveBypassButton.setComponentID ("session-live-bypass");
     liveBypassButton.setClickingTogglesState (true);
     liveBypassButton.setTooltip ("Send unprocessed microphone audio to the output. This does not change Before/After session playback.");
-    liveBypassButton.fill = kControl;
-    liveBypassButton.onFill = kAmber;
-    liveBypassButton.border = kCardBorder;
+    liveBypassButton.fill = juce::Colours::transparentBlack;
+    liveBypassButton.onFill = juce::Colours::transparentBlack;
+    liveBypassButton.border = juce::Colours::transparentBlack;
     liveBypassButton.textColour = kTextSoft;
-    liveBypassButton.onTextColour = kDark;
-    liveBypassButton.radius = 8.0f;
-    liveBypassButton.fontSize = 11.5f;
+    liveBypassButton.onTextColour = kTextSoft;
+    liveBypassButton.radius = 6.0f;
+    liveBypassButton.fontSize = 12.0f;
     liveBypassAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::liveBypass, liveBypassButton);
     addAndMakeVisible (liveBypassButton);
 }
 
+void SessionBar::mouseDown (const juce::MouseEvent& e)
+{
+    const int statsTop = getHeight() - 40;
+    const int lastCellStart = 16 + 3 * ((getWidth() - 47) / 4 + 5);
+    if (e.y >= statsTop && e.x >= lastCellStart && onReferenceSummaryClick)
+        onReferenceSummaryClick();
+}
+
 juce::Rectangle<int> SessionBar::waveBounds() const
 {
-    const int left = loadButton.getRight() + 14;
-    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    const int right = getWidth() - 18 - (standalone ? 132 : 164) - 8 - 92 - 14;
-    return { left, 25, juce::jmax (40, right - left), 32 };
+    return getLocalBounds().withTrimmedLeft (14).withTrimmedRight (14)
+                           .withTrimmedTop (65).withHeight (104);
 }
 
 void SessionBar::resized()
 {
-    const int y = 25, h = 32;
-    playButton.setBounds (18, y, 82, h);
-    loopButton.setBounds (18 + 82 + 8, y, 58, h);
-    saveButton.setBounds (18 + 82 + 8 + 58 + 8, y, 86, h);
-    loadButton.setBounds (saveButton.getRight() + 8, y, 88, h);
-    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    const int monitorWidth = standalone ? 132 : 164;
-    const int monitorX = getWidth() - 18 - monitorWidth;
-    liveBypassButton.setBounds (monitorX - 8 - 92, y, 92, h);
-    if (standalone)
-        localMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
-    else
-        liveMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
-    quickTestButton.setBounds (18, 65, 90, 30);
-    beforeButton.setBounds (114, 66, 75, 28);
-    afterButton.setBounds (193, 66, 66, 28);
-    levelMatchButton.setBounds (271, 65, 145, 30);
+    constexpr int y = 34, h = 28, gap = 6;
+    int x = 16;
+    playButton.setBounds (x, y, 72, h); x += 72 + gap;
+    loopButton.setBounds (x, y, 64, h); x += 64 + gap;
+    beforeButton.setBounds (x, y + 1, 56, h - 2); x += 56 + 2;
+    afterButton.setBounds (x, y + 1, 56, h - 2); x += 56 + gap;
+    levelMatchButton.setBounds (x, y, 92, h); x += 92 + gap;
+    quickTestButton.setBounds (x, y, 78, h);
+
+    const int right = getWidth() - 16;
+    saveButton.setBounds (right - 92, y, 92, h);
+    loadButton.setBounds (saveButton.getX() - gap - 90, y, 90, h);
+
+    const int statsTop = getHeight() - 40;
+    const int cellWidth = (getWidth() - 47) / 4;
+    const int referenceCellX = 16 + 3 * (cellWidth + 5);
+    const bool hasReferenceMatch = proc.hasReferenceMatch();
+    referenceSummaryButton.setBounds (referenceCellX + cellWidth - (hasReferenceMatch ? 136 : 52),
+                                      statsTop + 7, 46, 22);
+    referenceBypassButton.setBounds (referenceCellX + cellWidth - 84, statsTop + 7, 78, 22);
+
+    if (! headerControlsAttached)
+    {
+        const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+        const int monitorWidth = standalone ? 132 : 164;
+        const int monitorX = getWidth() - 18 - monitorWidth;
+        liveBypassButton.setBounds (monitorX - 8 - 92, y, 92, h);
+        if (standalone)
+            localMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
+        else
+            liveMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
+    }
+}
+
+void SessionBar::attachHeaderControls (juce::Component& parent)
+{
+    if (headerControlsAttached)
+        return;
+    headerControlsAttached = true;
+    getHeaderMonitorControl().setButtonText (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? "Local" : "Live");
+    getHeaderMonitorControl().setTitle (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? "Local Monitor" : "Live Monitor");
+    getHeaderMonitorControl().setTooltip (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? "Local Monitor. Send a copy to the Windows default playback device. Use headphones to prevent feedback."
+        : "Live Monitor. Feed the live microphone into the plugin output.");
+    liveBypassButton.setButtonText ("Bypass");
+    parent.addAndMakeVisible (getHeaderMonitorControl());
+    parent.addAndMakeVisible (liveBypassButton);
+    resized();
+}
+
+juce::ToggleButton& SessionBar::getHeaderMonitorControl()
+{
+    return proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? localMonitorButton : liveMonitorButton;
+}
+
+void SessionBar::markCalibrationSession()
+{
+    calibrationSession = proc.hasSession();
+    calibrationSessionSourceGeneration = calibrationSession ? proc.getSessionSourceGeneration() : 0;
+    repaint();
 }
 
 void SessionBar::updateButtons (bool playing, bool hasSession)
@@ -1710,6 +2064,12 @@ void SessionBar::refresh()
         }
     }
     const bool hasSession = proc.hasSession();
+    const bool hasReferenceMatch = proc.hasReferenceMatch();
+    if (referenceBypassButton.isVisible() != hasReferenceMatch)
+    {
+        referenceBypassButton.setVisible (hasReferenceMatch);
+        resized();
+    }
     const bool before = proc.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
     const bool monitor = proc.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
     const bool loop = proc.isSessionLoop();
@@ -1737,38 +2097,78 @@ void SessionBar::paint (juce::Graphics& g)
     const int w = getWidth();
     const double now = juce::Time::getMillisecondCounterHiRes();
 
-    g.setFont (capsFont (10.0f));
-    g.setColour (kTextDim);
-    g.drawText ("SESSION", 18, 8, 240, 14, juce::Justification::centredLeft, false);
-    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    g.drawText (standalone ? "LOCAL MONITOR" : "LIVE MONITOR",
-                w - 18 - 164, 8, 164, 14, juce::Justification::centredRight, false);
+    // Segmented Before/After container (#111317 track, 2 px inner padding).
+    {
+        const auto segment = beforeButton.getBounds().getUnion (afterButton.getBounds()).toFloat().expanded (2.0f, 2.0f);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (segment, 6.0f);
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (segment.reduced (0.5f), 6.0f, 1.0f);
+    }
 
+    g.setFont (sectionFont());
     const bool playing = proc.isSessionPlaying();
     const bool hasSession = proc.hasSession();
+    if (calibrationSession && proc.getSessionSourceGeneration() != calibrationSessionSourceGeneration)
+    {
+        calibrationSession = false;
+        calibrationSessionSourceGeneration = 0;
+    }
     const bool before = proc.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
-    const bool monitor = proc.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
+    g.setColour (playing ? (before ? kAmber : kAccent) : kTextDim);
+    g.drawText ("SESSION AUDITION", 16, 4, 240, 14,
+                juce::Justification::centredLeft, false);
+    const bool showTransient = statusText.isNotEmpty() && now < statusUntilMs;
+    if (playing)
+    {
+        g.setFont (uiFont (10.5f, true));
+        g.setColour (kTextSoft);
+        g.drawText ("Session playback replaces the live scope",
+                    juce::Rectangle<int> (w - 380, 3, 364, 16), juce::Justification::centredRight, false);
+    }
+    else if (showTransient)
+    {
+        g.setFont (uiFont (10.5f, true));
+        g.setColour (statusIsError ? kStatusWarn : kTextSoft);
+        g.drawFittedText (statusText, juce::Rectangle<int> (w - 380, 3, 364, 16),
+                          juce::Justification::centredRight, 1);
+    }
+    else if (hasSession)
+    {
+        g.setFont (numFont (9.5f, false));
+        g.setColour (kTextDim);
+        const auto readyMsg = w >= 900
+            ? "Session ready (" + formatSeconds (proc.getSessionDurationSeconds()) + " s)" + kDash
+              + "Auditioning capture vs processed chain"
+            : "Session ready" + kDot + formatSeconds (proc.getSessionDurationSeconds()) + " s";
+        g.drawText (readyMsg, juce::Rectangle<int> (w - 420, 3, 404, 16), juce::Justification::centredRight, false);
+    }
 
+    const bool showSegmentLabels = hasSession && calibrationSession
+        && proc.hasCalibrationTake (CalibrationTake::noise)
+        && proc.hasCalibrationTake (CalibrationTake::speech);
     const auto wave = waveBounds().toFloat();
     g.setColour (kInset);
-    g.fillRoundedRectangle (wave, 6.0f);
+    g.fillRoundedRectangle (wave, 8.0f);
 
     // Keep the waveform inside the rounded inset
     {
         juce::Graphics::ScopedSaveState save (g);
         juce::Path clip;
-        clip.addRoundedRectangle (wave.reduced (1.0f), 6.0f);
+        clip.addRoundedRectangle (wave.reduced (1.0f), 8.0f);
         g.reduceClipRegion (clip);
 
-        g.setColour (kInset);
+        g.setColour (kCardBorder.withAlpha (0.45f));
         for (int i = 1; i < 6; ++i)
             g.drawVerticalLine ((int) (wave.getX() + wave.getWidth() * (float) i / 6.0f), wave.getY(), wave.getBottom());
         g.setColour (kInsetBorder);
         g.drawHorizontalLine ((int) wave.getCentreY(), wave.getX(), wave.getRight());
 
-        const float centreY = wave.getCentreY();
-        const float ampH = wave.getHeight() * 0.42f;
-        const int bars = juce::jlimit (24, 220, (int) (wave.getWidth() / 2.6f));
+        const float signalTop = wave.getY() + (showSegmentLabels ? 16.0f : 0.0f);
+        const float signalHeight = wave.getBottom() - signalTop;
+        const float centreY = signalTop + signalHeight * 0.5f;
+        const float ampH = signalHeight * 0.42f;
+        const int bars = juce::jlimit (24, 240, (int) (wave.getWidth() / 2.4f));
 
         if (hasSession)
         {
@@ -1790,12 +2190,21 @@ void SessionBar::paint (juce::Graphics& g)
 
         if (hasSession)
         {
-            g.setColour (kAccent.withAlpha (0.07f));
+            const auto params = proc.getDisplayedChainParams();
+            if (params.gateEnabled)
+            {
+                const float gateAmp = juce::jlimit (0.04f, 0.36f, juce::Decibels::decibelsToGain (params.gateThresholdDb) * 2.5f);
+                drawDashedLine (g, wave.getX(), wave.getRight(), centreY - gateAmp * ampH, 4.0f, 4.0f, 0.9f,
+                                kAccent.withAlpha (0.28f));
+                drawDashedLine (g, wave.getX(), wave.getRight(), centreY + gateAmp * ampH, 4.0f, 4.0f, 0.9f,
+                                kAccent.withAlpha (0.28f));
+            }
+
+            g.setColour (kAccent.withAlpha (0.06f));
             g.fillRect (wave.getX(), wave.getY(), wave.getWidth() * progress, wave.getHeight());
 
             const float step = wave.getWidth() / (float) bars;
             const float barW = std::max (1.2f, step * 0.62f);
-            g.setColour (before ? kAmber : kAccent);
             for (int b = 0; b < bars && (size_t) (b * 2 + 1) < cachedWave.size(); ++b)
             {
                 const float mn = cachedWave[(size_t) (b * 2)];
@@ -1803,14 +2212,19 @@ void SessionBar::paint (juce::Graphics& g)
                 if (mx - mn < 1.0e-5f)
                     continue;
                 const float x = wave.getX() + (float) b * step + (step - barW) * 0.5f;
+                const bool played = ((float) b + 0.5f) / (float) bars <= progress;
+                g.setColour (before ? kAmber.withAlpha (played ? 0.85f : 0.56f)
+                                    : (played ? kText.withAlpha (0.86f) : kTextSoft.withAlpha (0.68f)));
                 const float yTop = centreY - mx * ampH;
                 const float yBot = centreY - mn * ampH;
                 g.fillRect (x, yTop, barW, std::max (1.0f, yBot - yTop));
             }
 
             const float px = wave.getX() + wave.getWidth() * progress;
-            g.setColour (kText.withAlpha (0.85f));
-            g.fillRect (px - 0.75f, wave.getY(), 1.5f, wave.getHeight());
+            g.setColour (kAccent.withAlpha (0.28f));
+            g.fillRect (px - 3.0f, wave.getY(), 6.0f, wave.getHeight());
+            g.setColour (kAccent.withAlpha (0.95f));
+            g.fillRect (px - 1.0f, wave.getY(), 2.0f, wave.getHeight());
         }
         else
         {
@@ -1824,51 +2238,152 @@ void SessionBar::paint (juce::Graphics& g)
         }
     }
     g.setColour (kInsetBorder);
-    g.drawRoundedRectangle (wave.reduced (0.5f), 6.0f, 1.0f);
+    g.drawRoundedRectangle (wave.reduced (0.5f), 8.0f, 1.0f);
 
-    g.setFont (uiFont (10.0f, false));
-    g.setColour (standalone ? kTextDim : monitor ? kAccent : kAmber);
-    g.drawText (standalone ? (playing ? "Private preview" : "Playback copy only")
-                           : monitor ? "Mic feeds output" : "Live output muted",
-                w - 18 - 164, 55, 164, 14, juce::Justification::centredRight, false);
+    if (showSegmentLabels)
+    {
+        const double total = proc.getSessionDurationSeconds();
+        const double noise = proc.getCalibrationTakeSeconds (CalibrationTake::noise);
+        const double speech = proc.getCalibrationTakeSeconds (CalibrationTake::speech);
+        const double loud = proc.hasCalibrationTake (CalibrationTake::loud)
+            ? proc.getCalibrationTakeSeconds (CalibrationTake::loud) : 0.0;
+        if (total > 0.0 && noise > 0.0 && speech > 0.0)
+        {
+            const auto waveArea = waveBounds().toFloat();
+            const float noiseEnd = waveArea.getX() + waveArea.getWidth() * (float) (noise / total);
+            const float speechEnd = waveArea.getX() + waveArea.getWidth() * (float) ((noise + speech) / total);
+            g.setColour (kCardBorder);
+            g.drawVerticalLine ((int) noiseEnd, waveArea.getY(), waveArea.getBottom());
+            g.drawVerticalLine ((int) speechEnd, waveArea.getY(), waveArea.getBottom());
+            auto timestamp = [] (double seconds)
+            {
+                const int total = juce::jmax (0, (int) std::floor (seconds));
+                return juce::String (total / 60) + ":" + juce::String (total % 60).paddedLeft ('0', 2);
+            };
+            g.setFont (capsFont (8.0f));
+            g.setColour (kTextSoft);
+            g.drawFittedText (timestamp (0.0) + " ROOM NOISE (" + juce::String (noise, 1) + " s)",
+                        juce::Rectangle<int> ((int) waveArea.getX() + 6, (int) waveArea.getY() + 2,
+                            juce::jmax (40, (int) (noiseEnd - waveArea.getX()) - 8), 13),
+                        juce::Justification::centredLeft, 1);
+            g.drawFittedText (timestamp (noise) + " NORMAL SPEECH (" + juce::String (speech, 1) + " s)",
+                        juce::Rectangle<int> ((int) noiseEnd + 6, (int) waveArea.getY() + 2,
+                            juce::jmax (40, (int) (speechEnd - noiseEnd) - 8), 13),
+                        juce::Justification::centredLeft, 1);
+            if (loud > 0.0)
+                g.drawFittedText (timestamp (noise + speech) + " LOUD TAKE (" + juce::String (loud, 1) + " s)",
+                            juce::Rectangle<int> ((int) speechEnd + 6, (int) waveArea.getY() + 2,
+                                juce::jmax (40, (int) (waveArea.getRight() - speechEnd) - 8), 13),
+                            juce::Justification::centredLeft, 1);
+        }
+    }
 
-    // status line
-    const bool showTransient = statusText.isNotEmpty() && now < statusUntilMs;
-    juce::String status;
-    juce::Colour statusCol = kTextDim;
-    if (showTransient)
+    struct SummaryCell { juce::String label, value; juce::Colour valueColour; };
+    const auto result = proc.getLatestResult();
+    const bool hasMeasured = result != nullptr && result->valid && result->hasMeasuredLevels;
+    juce::String referenceValue = "Not set";
+    juce::Colour referenceColour = kTextSoft;
+    if (proc.hasReferenceMatch())
     {
-        status = statusText;
-        statusCol = statusIsError ? kAmber : kAccent;
+        const auto* amount = proc.getAPVTS().getRawParameterValue (pid::referenceAmount);
+        const bool active = proc.getAPVTS().getRawParameterValue (pid::referenceBypass)->load() < 0.5f;
+        referenceValue = juce::String (amount != nullptr ? amount->load() : 0.0f, 0) + "%" + kDot
+                       + (active ? "Active" : "Bypassed");
+        referenceColour = active ? kStatusOk : kTextSoft;
     }
-    else if (playing)
+    const auto noiseQual = [] (float db)
+    { return db <= -55.0f ? "Clean room" : db <= -45.0f ? "Moderate" : "Noisy"; };
+    const auto speechQual = [] (float db)
+    { return db > -10.0f ? "Hot" : db >= -28.0f ? "Optimal" : "Quiet"; };
+    const auto snrQual = [] (float db)
+    { return db >= 30.0f ? "Excellent" : db >= 18.0f ? "Good" : "Low"; };
+    const bool showQual = getWidth() >= 960;
+    const SummaryCell cells[] = {
+        { "CAPTURED NOISE", hasMeasured
+            ? juce::String (result->noiseFloorDb, 1) + " dBFS"
+              + (showQual ? kDash + noiseQual (result->noiseFloorDb) : juce::String())
+            : proc.hasSavedCalibration() ? "Restored params" : "Not measured", kText },
+        { "CAPTURED SPEECH", hasMeasured
+            ? juce::String (result->speechLevelDb, 1) + " dBFS"
+              + (showQual ? kDash + speechQual (result->speechLevelDb) : juce::String())
+            : proc.hasSavedCalibration() ? "New takes needed" : "Not measured", kText },
+        { "CALIBRATION SNR", hasMeasured
+            ? juce::String (result->snrDb, 1) + " dB"
+              + (showQual ? kDash + snrQual (result->snrDb) : juce::String())
+            : proc.hasSavedCalibration() ? "Not available" : "After analysis", kText },
+        { "REFERENCE MATCH", referenceValue, referenceColour }
+    };
+    const int statsTop = getHeight() - 40;
+    const int pad = 16, gap = 5;
+    const int cellWidth = (getWidth() - pad * 2 - gap * 3) / 4;
+    for (int i = 0; i < 4; ++i)
     {
-        status = before ? ("Playing Before" + kDash + "raw microphone")
-                        : ("Playing After" + kDash + "processed signal");
-        if (privatePreviewActive) status << "  ·  Private preview";
-        statusCol = before ? kAmber : kAccent;
-    }
-    else if (hasSession)
-    {
-        status = "Session ready (" + formatSeconds (proc.getSessionDurationSeconds()) + " s)" + kDash
-                 + "press Play to compare.";
-        statusCol = kTextDim;
-    }
-    else
-    {
-        status = "Voice test records up to five seconds for Before/After playback. No calibration or files needed.";
-        statusCol = kTextDim;
-    }
+        const auto cell = juce::Rectangle<int> (pad + i * (cellWidth + gap), statsTop, cellWidth, 36);
+        if (i > 0)
+        {
+            g.setColour (kCardBorder.withAlpha (0.72f));
+            g.drawVerticalLine (cell.getX() - 3, cell.getY() + 5, cell.getBottom() - 5);
+        }
 
-    g.setFont (uiFont (11.5f, showTransient));
-    g.setColour (statusCol);
-    g.drawText (status, 18, 99, w - 36, 16, juce::Justification::centredLeft, true);
+        const float iconX = (float) cell.getX() + 2.0f;
+        const float iconY = (float) cell.getY() + 8.0f;
+        const juce::Rectangle<float> iconBox (iconX, iconY, 15.0f, 16.0f);
+        g.setColour (i == 3 ? cells[i].valueColour : kTextSoft);
+        if (i == 0)
+        {
+            const float xs[] { 2.0f, 5.0f, 8.0f, 11.0f };
+            const float hs[] { 6.0f, 11.0f, 8.0f, 13.0f };
+            for (int b = 0; b < 4; ++b)
+                g.fillRoundedRectangle (iconBox.getX() + xs[b], iconBox.getCentreY() - hs[b] * 0.5f,
+                                        1.7f, hs[b], 0.8f);
+        }
+        else if (i == 1)
+        {
+            g.drawRoundedRectangle (iconBox.getX() + 4.0f, iconBox.getY(), 7.0f, 10.0f, 3.2f, 1.1f);
+            juce::Path micBase;
+            micBase.addArc (iconBox.getX() + 2.0f, iconBox.getY() + 3.0f, 11.0f, 11.0f,
+                            juce::MathConstants<float>::pi * 0.12f,
+                            juce::MathConstants<float>::pi * 0.88f, true);
+            g.strokePath (micBase, juce::PathStrokeType (1.1f));
+            g.drawVerticalLine ((int) iconBox.getCentreX(), iconBox.getY() + 13.0f, iconBox.getBottom());
+        }
+        else if (i == 2)
+        {
+            juce::Path snr;
+            snr.startNewSubPath (iconBox.getX() + 1.0f, iconBox.getBottom() - 2.0f);
+            snr.lineTo (iconBox.getX() + 5.0f, iconBox.getCentreY() + 1.0f);
+            snr.lineTo (iconBox.getX() + 8.0f, iconBox.getCentreY() + 3.0f);
+            snr.lineTo (iconBox.getX() + 13.0f, iconBox.getY() + 1.0f);
+            g.strokePath (snr, juce::PathStrokeType (1.2f));
+        }
+        else
+        {
+            g.drawEllipse (iconBox.getX() + 1.0f, iconBox.getY() + 3.0f, 9.0f, 9.0f, 1.1f);
+            g.drawEllipse (iconBox.getX() + 5.0f, iconBox.getY() + 3.0f, 9.0f, 9.0f, 1.1f);
+        }
+
+        const auto textArea = cell.withTrimmedLeft (23).withTrimmedRight (
+            i == 3 ? (proc.hasReferenceMatch() ? 140 : 56) : 2);
+        g.setFont (capsFont (7.8f));
+        g.setColour (kTextDim);
+        g.drawFittedText (cells[i].label, textArea.withY (cell.getY() + 3).withHeight (11),
+                          juce::Justification::centredLeft, 1);
+        g.setFont (numFont (9.2f, false));
+        g.setColour (cells[i].valueColour);
+        g.drawFittedText (cells[i].value, textArea.withY (cell.getY() + 17).withHeight (14),
+                          juce::Justification::centredLeft, 1);
+    }
+    if (playing)
+    {
+        g.setColour ((before ? kAmber : kAccent).withAlpha (0.85f));
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), kCardRadius, 1.6f);
+    }
 }
 
 //==============================================================================
 namespace
 {
-constexpr std::array<int, 4> overviewGroups { 0, 1, 2, 4 };
+constexpr std::array<int, 4> overviewGroups { 0, 1, 3, 4 };
 }
 
 ChainOverview::ChainOverview (TurdPolishAudioProcessor& p) : proc (p)
@@ -2028,7 +2543,7 @@ void ChainOverview::resized()
         int x = 170;
         for (const int id : order)
         {
-            if (moduleGroup (id) != overviewGroups[(size_t) row]
+            if (moduleDisplayGroup (id) != row
                 || (! enabled[(size_t) id] && id != (int) Module::limiter)) continue;
             auto& button = buttons[(size_t) id];
             const auto label = juce::String (moduleNames[(size_t) id])
@@ -2045,24 +2560,31 @@ void ChainOverview::resized()
 void ChainOverview::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
-    g.setFont (uiFont (10.5f, true));
+    g.setFont (groupFont());
     g.setColour (kTextDim);
     for (int row = 0; row < (int) overviewGroups.size(); ++row)
     {
-        const int group = overviewGroups[(size_t) row];
-        g.drawText (moduleGroupNames[(size_t) group], 16, 37 + row * 22, 148, 20,
+        const int group = row;
+        g.drawText (juce::String (moduleGroupNames[(size_t) group]).toUpperCase(), 16, 37 + row * 22, 148, 20,
                     juce::Justification::centredLeft, false);
         bool any = false;
-        for (int id : order) if (moduleGroup (id) == group && enabled[(size_t) id]) any = true;
-        if (! any && group != 4)
+        for (int id : order) if (moduleDisplayGroup (id) == group && enabled[(size_t) id]) any = true;
+        if (! any && group != 3)
             g.drawText ("None added", 170, 37 + row * 22, 130, 20, juce::Justification::centredLeft, false);
     }
 }
 
 //==============================================================================
-MeterCard::MeterCard()
+MeterCard::MeterCard (TurdPolishAudioProcessor& processor) : proc (processor)
 {
     setInputGuidance (false, false);
+}
+
+void MeterCard::setActiveModule (int module)
+{
+    if (activeModule == module) return;
+    activeModule = module;
+    repaint();
 }
 
 void MeterCard::setInputGuidance (bool noLiveInput, bool standalone)
@@ -2073,8 +2595,8 @@ void MeterCard::setInputGuidance (bool noLiveInput, bool standalone)
     if (noLiveInput)
     {
         guidance += standalone
-            ? " No live input has reached the app for about 2 seconds. Check the selected microphone and mute state, then use Mic check."
-            : " No live input has reached the processor for about 2 seconds. Check the host's input selection and track routing.";
+            ? " No live input signal is being received. Check the selected microphone and mute state, then use Mic check."
+            : " No live input signal is being received. Check the host's input selection and track routing.";
     }
     if (getTooltip() != guidance)
         setTooltip (guidance);
@@ -2095,53 +2617,332 @@ void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn, float lufsI
 void MeterCard::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
-    const int colW = (getWidth() - 20) / 4;
-    struct M { const char* label; float value; bool isGr; };
-    const M ms[3] = { { "INPUT", inDb, false }, { "OUTPUT", outDb, false }, { "PEAK REDUCTION", grDb, true } };
+    const int w = getWidth(), h = getHeight();
+    constexpr int padX = 14, padY = 8;
+    const int splitGap = 12;
+    const int metersWidth = juce::jlimit (340, w / 2, w >= 1040 ? w / 2 - 8 : w * 48 / 100);
+    const auto metersArea = juce::Rectangle<int> (padX, padY, metersWidth, h - padY * 2);
+    const auto scopeArea = juce::Rectangle<float> ((float) (metersArea.getRight() + splitGap), (float) padY,
+        (float) juce::jmax (120, w - padX - metersArea.getRight() - splitGap), (float) (h - padY * 2));
 
-    for (int i = 0; i < 4; ++i)
+    const bool stackedMeterStrip = w < 1040;
+    const int colCount = stackedMeterStrip ? 2 : 4;
+    const int colGap = stackedMeterStrip ? 10 : 10;
+    const int colW = (metersArea.getWidth() - colGap * (colCount - 1)) / colCount;
+    const int rowGap = 6;
+    const int rowH = (metersArea.getHeight() - rowGap) / 2;
+    const std::array<float, 5> dbfsTicks { -60.0f, -30.0f, -20.0f, -10.0f, 0.0f };
+    const auto tickFont = makeFont ("Consolas", 8.0f, false);
+
+    auto drawSegmentedBar = [&] (juce::Rectangle<float> bar, float frac, bool peakOver)
     {
-        const auto tile = juce::Rectangle<int> (10 + i * colW, 7, colW, getHeight() - 14).reduced (3, 0);
-        const int x = tile.getX() + 10;
-        const float barW = (float) (tile.getWidth() - 20);
         g.setColour (kInset);
-        g.fillRoundedRectangle (tile.toFloat(), 13.0f);
-
-        if (i == 3)
-        {
-            g.setFont (capsFont (9.5f)); g.setColour (kTextDim);
-            g.drawText ("LOUDNESS", x, 12, (int) barW, 14, juce::Justification::centredLeft, false);
-            g.setFont (numFont (10.5f, false)); g.setColour (kTextSoft);
-            const auto unavailable = juce::String::charToString (0x2014);
-            const auto text = (lufs <= -90 ? unavailable : juce::String (lufs, 1))
-                + " LUFS / " + (truePeak <= -90 ? unavailable : juce::String (truePeak, 1)) + " dBTP";
-            g.drawFittedText (text, x, 29, (int) barW, 17, juce::Justification::centredLeft, 1);
-            continue;
-        }
-        g.setFont (capsFont (9.5f));
-        g.setColour (kTextDim);
-        g.drawText (ms[i].label, x, 14, (int) (barW * 0.7f), 14, juce::Justification::centredLeft, false);
-
-        const juce::String val = ms[i].isGr
-            ? (juce::String (juce::jmax (0.0f, grDb), 1) + " dB")
-            : formatMeterDb (ms[i].value);
-        g.setFont (numFont (10.5f, false));
-        g.setColour (kTextSoft);
-        g.drawText (val, x, 14, (int) barW, 14, juce::Justification::centredRight, false);
-
-        const auto bar = juce::Rectangle<float> ((float) x, 35.0f, barW, 6.0f);
-        g.setColour (kTrack);
         g.fillRoundedRectangle (bar, 3.0f);
-
-        const float frac = ms[i].isGr
-            ? juce::jlimit (0.0f, 1.0f, grDb / 12.0f)
-            : juce::jlimit (0.0f, 1.0f, (ms[i].value + 60.0f) / 60.0f);
-        if (frac > 0.005f)
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (bar.reduced (0.5f), 3.0f, 1.0f);
+        if (frac <= 0.005f) return;
+        const auto inner = bar.reduced (1.0f);
+        const int maxSegs = juce::jmax (16, (int) (inner.getWidth() / 4.2f));
+        const float segStep = inner.getWidth() / (float) maxSegs;
+        const float segW = juce::jmax (1.6f, segStep - 1.3f);
+        const int activeSegs = juce::jlimit (1, maxSegs, (int) std::round (frac * (float) maxSegs));
+        for (int s = 0; s < activeSegs; ++s)
         {
-            const auto energy = ms[i].isGr ? kAmber : kAccent;
-            g.setGradientFill (juce::ColourGradient::horizontal (energy, bar.getX(),
-                                                                kAccentLight, bar.getRight()));
-            g.fillRoundedRectangle (bar.withWidth (juce::jmax (4.0f, barW * frac)), 3.0f);
+            const float segmentDb = -60.0f + 60.0f * ((float) s + 0.5f) / (float) maxSegs;
+            const auto zone = peakOver && s == maxSegs - 1 ? mfui::MeterZone::red
+                                                          : mfui::dbfsMeterZone (segmentDb);
+            g.setColour (mfui::meterZoneColour (zone));
+            g.fillRoundedRectangle (inner.getX() + (float) s * segStep, inner.getY(), segW, inner.getHeight(), 1.0f);
+        }
+    };
+
+    auto drawGainReductionBar = [&] (juce::Rectangle<float> bar, float grDb)
+    {
+        g.setColour (kInset);
+        g.fillRoundedRectangle (bar, 3.0f);
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (bar.reduced (0.5f), 3.0f, 1.0f);
+        const auto inner = bar.reduced (1.0f);
+        const int maxSegs = juce::jmax (16, (int) (inner.getWidth() / 4.2f));
+        const float segStep = inner.getWidth() / (float) maxSegs;
+        const float segW = juce::jmax (1.6f, segStep - 1.3f);
+        const float frac = juce::jlimit (0.0f, 1.0f, grDb / 12.0f);
+        const int activeSegs = grDb > 0.0f
+            ? juce::jlimit (1, maxSegs, (int) std::round (frac * (float) maxSegs)) : 0;
+        for (int s = 0; s < activeSegs; ++s)
+        {
+            const float segmentDb = 12.0f * ((float) s + 0.5f) / (float) maxSegs;
+            auto zone = mfui::gainReductionMeterZone (segmentDb);
+            if (grDb > 12.0f && s >= maxSegs - juce::jmax (1, maxSegs / 12))
+                zone = mfui::MeterZone::red;
+            g.setColour (mfui::meterZoneColour (zone));
+            g.fillRoundedRectangle (inner.getX() + (float) s * segStep, inner.getY(), segW, inner.getHeight(), 1.0f);
+        }
+    };
+
+    auto drawSolidBar = [&] (juce::Rectangle<float> bar, float frac, juce::Colour colour)
+    {
+        g.setColour (kInset);
+        g.fillRoundedRectangle (bar, 3.0f);
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (bar.reduced (0.5f), 3.0f, 1.0f);
+        if (frac <= 0.005f) return;
+        const auto inner = bar.reduced (1.0f);
+        g.setColour (colour);
+        g.fillRoundedRectangle (inner.withWidth (juce::jmax (3.0f, inner.getWidth() * frac)), 2.5f);
+    };
+
+    auto drawDbfsTicks = [&] (juce::Rectangle<float> bar, bool isGr)
+    {
+        for (int ti = 0; ti < 5; ++ti)
+        {
+            const float tv = isGr ? (float) ti * 3.0f : dbfsTicks[(size_t) ti];
+            const float tf = isGr ? tv / 12.0f : (tv + 60.0f) / 60.0f;
+            const float tx = bar.getX() + 1.0f + (bar.getWidth() - 2.0f) * tf;
+            g.setColour (kTextDim.withAlpha (0.55f));
+            g.drawVerticalLine ((int) tx, bar.getY() - 1.0f, bar.getBottom() + 1.0f);
+            if (! stackedMeterStrip && bar.getWidth() >= 130.0f)
+            {
+                g.setFont (tickFont);
+                g.setColour (kTextDim);
+                const auto label = isGr ? (tv > 0.0f ? "-" + juce::String ((int) tv) : "0") : juce::String ((int) tv);
+                const int lw = 24;
+                const int lx = juce::jlimit ((int) bar.getX() - 4, (int) bar.getRight() - lw + 4, (int) tx - lw / 2);
+                g.drawText (label, lx, (int) bar.getBottom() + 1, lw, 10, juce::Justification::centred, false);
+            }
+        }
+    };
+
+    // The reference-width layout is one horizontal strip. Narrow windows use two
+    // columns so metric names and live values keep separate space.
+    for (int kind = 0; kind < 4; ++kind)
+    {
+        const int column = stackedMeterStrip ? kind % 2 : kind;
+        const int row = stackedMeterStrip ? kind / 2 : 0;
+        const int x = metersArea.getX() + column * (colW + colGap);
+        const int y = metersArea.getY() + (stackedMeterStrip ? row * (rowH + rowGap) + 1 : 3);
+        const int barOffset = stackedMeterStrip ? 18 : 25;
+        const auto bar = juce::Rectangle<float> ((float) x, (float) (y + barOffset), (float) colW, 6.0f);
+
+        if (kind == 0 || kind == 2)
+        {
+            const bool isOut = kind == 2;
+            const float val = isOut ? outDb : inDb;
+            const float frac = juce::jlimit (0.0f, 1.0f, (val + 60.0f) / 60.0f);
+            const bool clipped = val > -3.0f || (isOut && truePeak > 0.0f);
+            g.setFont (capsFont (stackedMeterStrip ? 7.8f : 8.2f));
+            g.setColour (kTextDim);
+            g.drawText (isOut ? "OUTPUT" : "INPUT", x, y, colW / 2, 13, juce::Justification::centredLeft, false);
+            g.setFont (numFont (9.5f, false));
+            g.setColour (clipped ? kStatusWarn : kText);
+            g.drawText (formatMeterDb (val), x, y, colW, 13, juce::Justification::centredRight, false);
+            drawSegmentedBar (bar, frac, isOut && truePeak > 0.0f);
+            drawDbfsTicks (bar, false);
+        }
+        else if (kind == 1)
+        {
+            const float gr = juce::jmax (0.0f, grDb);
+            const float frac = juce::jlimit (0.0f, 1.0f, gr / 12.0f);
+            g.setFont (capsFont (stackedMeterStrip ? 7.8f : 8.2f));
+            g.setColour (kTextDim);
+            g.drawText ("GAIN REDUCTION",
+                        x, y, colW - 44, 13, juce::Justification::centredLeft, false);
+            g.setFont (numFont (9.5f, false));
+            g.setColour (kText);
+            g.drawText ((gr > 0.05f ? "-" : "") + juce::String (gr, 1) + " dB",
+                        x, y, colW, 13, juce::Justification::centredRight, false);
+            drawGainReductionBar (bar, gr);
+            drawDbfsTicks (bar, true);
+        }
+        else
+        {
+            const auto unavailable = juce::String::charToString (0x2014);
+            const auto lufsText = lufs <= -90.0f ? unavailable : juce::String (lufs, 1);
+            const auto peakText = truePeak <= -90.0f ? unavailable : juce::String (truePeak, 1);
+            const auto readout = lufsText + " LUFS / " + peakText + " dBTP";
+            const auto peakZone = mfui::truePeakMeterZone (truePeak);
+            const bool hot = peakZone == mfui::MeterZone::amber;
+            const bool clip = peakZone == mfui::MeterZone::red;
+            const float lufsFrac = lufs <= -90.0f ? 0.0f : juce::jlimit (0.0f, 1.0f, (lufs + 48.0f) / 48.0f);
+            const auto loudBar = bar.withTrimmedRight (18.0f);
+            if (stackedMeterStrip)
+            {
+                g.setFont (capsFont (7.8f));
+                g.setColour (kTextDim);
+                g.drawText ("LOUDNESS", x, y, 64, 13, juce::Justification::centredLeft, false);
+                g.setFont (makeFont ("Consolas", 10.0f, false));
+                g.setColour (mfui::meterZoneColour (peakZone));
+                g.drawFittedText (readout, x + 64, y, colW - 64, 13, juce::Justification::centredRight, 1);
+            }
+            else
+            {
+                g.setFont (capsFont (8.2f));
+                g.setColour (kTextDim);
+                g.drawText ("LOUDNESS", x, y, colW, 11, juce::Justification::centredLeft, false);
+                g.setFont (makeFont ("Consolas", 10.0f, false));
+                g.setColour (mfui::meterZoneColour (peakZone));
+                g.drawFittedText (readout, x, y + 11, colW, 12, juce::Justification::centredLeft, 1);
+            }
+            drawSolidBar (loudBar, lufsFrac, clip ? kStatusWarn : kAccent);
+            const float targetX = loudBar.getX() + 1.0f + (loudBar.getWidth() - 2.0f) * ((-16.0f + 48.0f) / 48.0f);
+            g.setColour (kTextDim.withAlpha (0.75f));
+            g.drawVerticalLine ((int) targetX, loudBar.getY() - 1.0f, loudBar.getBottom() + 1.0f);
+            const float ledY = bar.getCentreY() - 2.5f;
+            g.setColour (kStatusOk.withAlpha (! clip && ! hot ? 1.0f : 0.25f));
+            g.fillEllipse ((float) x + (float) colW - 14.0f, ledY, 5.0f, 5.0f);
+            g.setColour (clip ? kStatusWarn : hot ? kAccent : kStatusWarn.withAlpha (0.28f));
+            g.fillEllipse ((float) x + (float) colW - 6.0f, ledY, 5.0f, 5.0f);
+            if (! stackedMeterStrip)
+            {
+                g.setFont (makeFont ("Segoe UI", 8.5f, false));
+                g.setColour (kTextMuted);
+                g.drawText ("Integrated / true peak", x, y + 34, colW, 10,
+                            juce::Justification::centredLeft, false);
+            }
+        }
+    }
+
+    // Divider between meters and dynamics scope.
+    g.setColour (kCardBorder);
+    g.fillRect (metersArea.getRight() + splitGap / 2, padY + 2, 1, h - padY * 2 - 4);
+
+    // Side-by-side live dynamics scope showing simultaneous Gate & Comp thresholds.
+    {
+        g.setColour (kInset);
+        g.fillRoundedRectangle (scopeArea, 8.0f);
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (scopeArea.reduced (0.5f), 8.0f, 1.0f);
+
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (scopeArea.reduced (1.0f), 8.0f);
+        g.reduceClipRegion (clip);
+
+        auto yForDb = [&scopeArea] (float db)
+        {
+            return scopeArea.getBottom() - scopeArea.getHeight() * juce::jlimit (0.0f, 1.0f, (db + 80.0f) / 80.0f);
+        };
+        g.setColour (kCardBorder.withAlpha (0.45f));
+        for (int vi = 1; vi < 6; ++vi)
+            g.drawVerticalLine ((int) (scopeArea.getX() + scopeArea.getWidth() * (float) vi / 6.0f),
+                                scopeArea.getY(), scopeArea.getBottom());
+        for (const float db : { -60.0f, -40.0f, -20.0f, 0.0f })
+            g.drawHorizontalLine ((int) yForDb (db), scopeArea.getX() + 1.0f, scopeArea.getRight() - 1.0f);
+
+        const auto params = proc.getDisplayedChainParams();
+        const auto history = proc.getDynamicsHistory();
+        auto drawTrace = [&] (int channel, juce::Colour colour, bool fillBelow)
+        {
+            juce::Path path, fill;
+            bool started = false;
+            float firstX = 0.0f, lastX = 0.0f;
+            for (int i = 0; i < history.count; ++i)
+            {
+                const auto& frame = history.frames[i];
+                const float db = channel == 0 ? frame.input : channel == 1 ? frame.gate : frame.compressor;
+                if (! std::isfinite (db) || db <= -80.0f) { started = false; continue; }
+                const float x = scopeArea.getRight() - scopeArea.getWidth() * (float) (history.count - 1 - i)
+                    / (float) (TurdPolishAudioProcessor::dynamicsHistorySize - 1);
+                const float y = yForDb (db);
+                if (! started)
+                {
+                    path.startNewSubPath (x, y);
+                    if (fillBelow) { fill.startNewSubPath (x, scopeArea.getBottom()); fill.lineTo (x, y); firstX = x; }
+                    started = true;
+                }
+                else
+                {
+                    path.lineTo (x, y);
+                    if (fillBelow) fill.lineTo (x, y);
+                }
+                lastX = x;
+            }
+            if (fillBelow && ! fill.isEmpty() && lastX > firstX)
+            {
+                fill.lineTo (lastX, scopeArea.getBottom());
+                fill.closeSubPath();
+                g.setColour (colour.withAlpha (0.12f));
+                g.fillPath (fill);
+            }
+            g.setColour (colour.withAlpha (0.85f));
+            g.strokePath (path, juce::PathStrokeType (1.3f));
+        };
+
+        const bool sessionAudition = proc.isSessionPlaying();
+        const bool liveSignalAvailable = ! proc.isInputSilent() && ! sessionAudition;
+        if (liveSignalAvailable)
+        {
+            drawTrace (0, kTextSoft, false);
+            if (params.gateEnabled) drawTrace (1, kAccent, activeModule == (int) Module::gate);
+            if (params.compEnabled) drawTrace (2, kSignalBlue, activeModule == (int) Module::compressor);
+        }
+
+        const auto labelFont = makeFont ("Consolas", 10.5f, false);
+        g.setFont (labelFont);
+        float gateY = -1000.0f;
+        if (params.gateEnabled)
+        {
+            gateY = yForDb (params.gateThresholdDb);
+            drawDashedLine (g, scopeArea.getX(), scopeArea.getRight(), gateY, 3.0f, 3.0f, 1.1f,
+                            kAccent.withAlpha (liveSignalAvailable ? 0.70f : 0.38f));
+            const auto gTxt = (liveSignalAvailable ? "Gate Threshold: " : "Gate setting: ")
+                + juce::String (params.gateThresholdDb, 1) + " dB";
+            const float gW = std::ceil (textW (labelFont, gTxt)) + 16.0f;
+            const float gTop = juce::jlimit (scopeArea.getY() + 2.0f, scopeArea.getBottom() - 16.0f,
+                                             gateY > scopeArea.getY() + 18.0f ? gateY - 15.0f : gateY + 2.0f);
+            const auto gPill = juce::Rectangle<float> (scopeArea.getX() + 6.0f, gTop, gW, 14.0f);
+            g.setColour (kInset.withAlpha (0.86f));
+            g.fillRoundedRectangle (gPill, 3.0f);
+            g.setColour (liveSignalAvailable ? kAccent : kTextSoft);
+            g.drawText (gTxt, gPill.toNearestInt(), juce::Justification::centred, false);
+        }
+        if (params.compEnabled)
+        {
+            const float compY = yForDb (params.compThresholdDb);
+            drawDashedLine (g, scopeArea.getX(), scopeArea.getRight(), compY, 3.0f, 3.0f, 1.1f,
+                            kSignalBlue.withAlpha (liveSignalAvailable ? 0.85f : 0.38f));
+            const auto cTxt = (liveSignalAvailable ? "Comp Threshold: " : "Comp setting: ")
+                + juce::String (params.compThresholdDb, 1) + " dB";
+            const float cW = std::ceil (textW (labelFont, cTxt)) + 16.0f;
+            float cTop = juce::jlimit (scopeArea.getY() + 2.0f, scopeArea.getBottom() - 16.0f,
+                                       compY > scopeArea.getY() + 18.0f ? compY - 15.0f : compY + 2.0f);
+            if (gateY > -999.0f && std::abs (compY - gateY) < 16.0f && scopeArea.getWidth() < 340.0f)
+                cTop = juce::jlimit (scopeArea.getY() + 2.0f, scopeArea.getBottom() - 16.0f, compY + 2.0f);
+            const auto cPill = juce::Rectangle<float> (scopeArea.getRight() - cW - 6.0f, cTop, cW, 14.0f);
+            g.setColour (kInset.withAlpha (0.86f));
+            g.fillRoundedRectangle (cPill, 3.0f);
+            g.setColour (liveSignalAvailable ? kSignalBlue : kTextSoft);
+            g.drawText (cTxt, cPill.toNearestInt(), juce::Justification::centred, false);
+        }
+        if (params.deessEnabled && activeModule == (int) Module::deEsser)
+        {
+            const auto dTxt = "De-Esser: " + juce::String (params.deessFreq, 0) + " Hz";
+            const float dW = std::ceil (textW (labelFont, dTxt)) + 16.0f;
+            const auto dPill = juce::Rectangle<float> (scopeArea.getX() + 6.0f, scopeArea.getY() + 4.0f, dW, 14.0f);
+            g.setColour (kInset.withAlpha (0.88f));
+            g.fillRoundedRectangle (dPill, 3.0f);
+            g.setColour (kAmber);
+            g.drawText (dTxt, dPill.toNearestInt(), juce::Justification::centred, false);
+        }
+        else if (sessionAudition)
+        {
+            g.setColour (kAmber);
+            g.setFont (uiFont (11.5f, true));
+            g.drawText ("SESSION AUDITION", (int) scopeArea.getX() + 8, (int) scopeArea.getCentreY() - 7,
+                        (int) scopeArea.getWidth() - 16, 16, juce::Justification::centred, false);
+        }
+        else if (! liveSignalAvailable)
+        {
+            g.setColour (kAmber);
+            g.setFont (uiFont (12.0f, true));
+            g.drawText ("NO INPUT SIGNAL", (int) scopeArea.getX() + 8, (int) scopeArea.getCentreY() - 7,
+                        (int) scopeArea.getWidth() - 16, 16, juce::Justification::centred, false);
+        }
+        else if (! params.gateEnabled && ! params.compEnabled)
+        {
+            g.setColour (kTextDim);
+            g.drawText ("Live input", (int) scopeArea.getRight() - 80, (int) scopeArea.getY() + 4, 72, 14,
+                        juce::Justification::centredRight, false);
         }
     }
 }
@@ -2150,14 +2951,21 @@ void MeterCard::paint (juce::Graphics& g)
 ChainCard::ChainCard (TurdPolishAudioProcessor& p, bool effects)
     : proc (p), effectsOnly (effects)
 {
+    setWantsKeyboardFocus (true);
+    setTitle (effectsOnly ? "Creative effects chain" : "Processing chain. Use arrow keys to select and reorder modules.");
     refreshEnabledStates();
     setTooltip (effectsOnly ? "Select an effect to edit it. Use the remove button or the arrows to reorder."
-                            : "Select a processor to edit it. Use the arrows to move it within its group.");
+                            : "Select a processor to edit it. Drag a row or use arrow keys to reorder within its group.");
 }
 
 void ChainCard::setSelected (int index)
 {
-    if (selected != index) { selected = index; repaint(); }
+    if (selected != index)
+    {
+        selected = index;
+        scrollSelectionIntoView();
+        repaint();
+    }
 }
 
 void ChainCard::refreshEnabledStates()
@@ -2177,39 +2985,53 @@ void ChainCard::refreshEnabledStates()
 
 int ChainCard::rowHeight() const
 {
-    int count = effectsOnly ? 0 : 1;
-    for (int i = 0; i < moduleCount; ++i)
-        if ((moduleGroup (i) == 3) == effectsOnly && (enabledCache[(size_t) i] || i == (int) Module::limiter)) ++count;
-    int headings = 0;
-    if (! effectsOnly)
-        for (int group = 0; group < 5; ++group) if (groupVisible (group)) ++headings;
-    return juce::jlimit (22, 32, (getHeight() - 42 - headings * 27 - 8) / std::max (1, count));
+    return 32;
+}
+
+int ChainCard::getContentHeight() const noexcept
+{
+    int rows = effectsOnly ? 0 : moduleCount;
+    if (effectsOnly)
+        for (int id = 0; id < moduleCount; ++id)
+            if (moduleDisplayGroup (id) == 2) ++rows;
+    return (effectsOnly ? 40 + 24 : 4 * 24 + 24 + rowHeight()) + rows * rowHeight() + 8;
+}
+
+void ChainCard::scrollSelectionIntoView()
+{
+    auto* viewport = findParentComponentOfClass<juce::Viewport>();
+    if (viewport == nullptr) return;
+    const auto row = rowBounds (selected);
+    if (row.isEmpty()) return;
+    const int top = viewport->getViewPositionY();
+    const int bottom = top + viewport->getHeight();
+    if (row.getY() < top)
+        viewport->setViewPosition (0, row.getY());
+    else if (row.getBottom() > bottom)
+        viewport->setViewPosition (0, row.getBottom() - viewport->getHeight());
 }
 
 bool ChainCard::groupVisible (int group) const
 {
-    if ((group == 3) != effectsOnly) return false;
-    for (int id = 0; id < moduleCount; ++id)
-        if (moduleGroup (id) == group && (enabledCache[(size_t) id] || id == (int) Module::limiter)) return true;
-    return false;
+    return effectsOnly ? group == 2 : juce::isPositiveAndBelow (group, 4);
 }
 
 juce::Rectangle<int> ChainCard::rowBounds (int module) const
 {
-    int y = 40;
+    int y = effectsOnly ? 40 : 0;
     const int h = rowHeight();
-    for (int group = 0; group < 5; ++group)
+    for (int group = 0; group < 4; ++group)
     {
         if (! groupVisible (group)) continue;
-        if (! effectsOnly) y += 27;
+        if (! effectsOnly) y += 24;
         for (int id : orderCache)
         {
-            if (moduleGroup (id) != group || (! enabledCache[(size_t) id] && id != (int) Module::limiter)) continue;
-            if (id == module) return { 9, y, getWidth() - 18, h - 2 };
+            if (moduleDisplayGroup (id) != group) continue;
+            if (id == module) return { 10, y, getWidth() - 20, h };
             y += h;
         }
     }
-    if (! effectsOnly && module == moduleCount) return { 9, y + 5, getWidth() - 18, h - 2 };
+    if (! effectsOnly && module == moduleCount) return { 10, y + 24, getWidth() - 20, h };
     return {};
 }
 
@@ -2255,34 +3077,31 @@ void ChainCard::moveModule (int module, int direction)
 void ChainCard::showAddMenu()
 {
     juce::PopupMenu menu;
-    for (int group = 0; group < 4; ++group)
-    {
-        if ((group == 3) != effectsOnly) continue;
-        bool heading = false;
-        for (int id = 0; id < moduleCount; ++id)
-        {
-            if (moduleGroup (id) != group || enabledCache[(size_t) id]) continue;
-            if (! heading) { menu.addSectionHeader (moduleGroupNames[(size_t) group]); heading = true; }
-            menu.addItem (id + 1, moduleNames[(size_t) id]);
-        }
-    }
-    if (menu.getNumItems() == 0) return;
+    menu.addItem (100, "Open Global controls");
+    menu.addItem (101, "Reset chain order");
     juce::Component::SafePointer<ChainCard> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int result)
     {
-        if (safe == nullptr || result <= 0 || result > moduleCount) return;
-        const int id = result - 1;
-        if (id == (int) Module::voiceFx && safe->proc.getAPVTS().getRawParameterValue (pid::fxMode)->load() < .5f)
-            safe->setParameter (pid::fxMode, 1);
-        safe->setParameter (moduleEnabledId (id), 1);
-        safe->refreshEnabledStates();
-        if (safe->onSelect) safe->onSelect (id);
+        if (safe == nullptr) return;
+        if (result == 100)
+        {
+            if (safe->onSelect) safe->onSelect (moduleCount);
+        }
+        else if (result == 101)
+        {
+            safe->setParameter (pid::chainOrder, 0);
+            for (int module = 0; module < moduleCount; ++module)
+                safe->setParameter (modulePositionIds[(size_t) module], (float) defaultModulePositions[(size_t) module]);
+            safe->refreshEnabledStates();
+        }
     });
 }
 
 void ChainCard::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.y < 38 && e.x >= getWidth() - 40) { showAddMenu(); return; }
+    grabKeyboardFocus();
+    dragModule = -1;
+    if (effectsOnly && e.y < 38 && e.x >= getWidth() - 92) { showAddMenu(); return; }
     for (int id = 0; id <= moduleCount; ++id)
     {
         const auto r = rowBounds (id);
@@ -2293,76 +3112,739 @@ void ChainCard::mouseDown (const juce::MouseEvent& e)
             return;
         }
         const int right = r.getRight() - (effectsOnly ? 24 : 0);
-        if (id < moduleCount && id != (int) Module::limiter && e.x >= right - 42)
+        if (effectsOnly && id < moduleCount && id != (int) Module::limiter && e.x >= right - 42)
         {
             moveModule (id, e.x < right - 21 ? -1 : 1);
             return;
         }
         setSelected (id);
         if (onSelect) onSelect (id);
+        if (id < moduleCount && id != (int) Module::limiter
+            && (effectsOnly ? e.x < right - 46 : true))
+        {
+            dragModule = id;
+            dragOriginY = e.y;
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        }
         return;
     }
 }
 
+bool ChainCard::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress ('o', juce::ModifierKeys::noModifiers, 0))
+    {
+        showAddMenu();
+        return true;
+    }
+    if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+    {
+        if (onSelect) onSelect (selected);
+        return true;
+    }
+    if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+    {
+        if (selected < moduleCount)
+            moveModule (selected, key == juce::KeyPress::leftKey ? -1 : 1);
+        return true;
+    }
+    if (key != juce::KeyPress::upKey && key != juce::KeyPress::downKey
+        && key != juce::KeyPress::homeKey && key != juce::KeyPress::endKey)
+        return false;
+
+    std::vector<int> visible;
+    for (int group = 0; group < 4; ++group)
+    {
+        if (! groupVisible (group)) continue;
+        for (int id : orderCache)
+            if (moduleDisplayGroup (id) == group) visible.push_back (id);
+    }
+    if (! effectsOnly) visible.push_back (moduleCount);
+    if (visible.empty()) return false;
+    const auto current = std::find (visible.begin(), visible.end(), selected);
+    int index = current == visible.end() ? 0 : (int) std::distance (visible.begin(), current);
+    if (key == juce::KeyPress::homeKey) index = 0;
+    else if (key == juce::KeyPress::endKey) index = (int) visible.size() - 1;
+    else index = juce::jlimit (0, (int) visible.size() - 1,
+                               index + (key == juce::KeyPress::upKey ? -1 : 1));
+    setSelected (visible[(size_t) index]);
+    if (onSelect) onSelect (selected);
+    return true;
+}
+
+void ChainCard::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragModule < 0 || ! e.mouseWasDraggedSinceMouseDown()) return;
+    const int delta = e.y - dragOriginY;
+    if (std::abs (delta) < rowHeight() / 2) return;
+    moveModule (dragModule, delta < 0 ? -1 : 1);
+    dragOriginY = e.y;
+}
+
+void ChainCard::mouseUp (const juce::MouseEvent&)
+{
+    dragModule = -1;
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
 void ChainCard::paint (juce::Graphics& g)
 {
-    CardComponent::paint (g);
-    g.setFont (capsFont (10.0f)); g.setColour (kTextDim);
-    g.drawText (effectsOnly ? "EFFECTS" : "PROCESSING CHAIN", 15, 11, getWidth() - 58, 20,
-                juce::Justification::centredLeft, false);
-    const auto add = juce::Rectangle<int> (getWidth() - 37, 8, 27, 24);
-    g.setColour (kInset); g.fillRoundedRectangle (add.toFloat(), 6);
-    g.setColour (kAccent); g.setFont (uiFont (17, true));
-    g.drawText ("+", add, juce::Justification::centred, false);
-    int y = 40;
-    for (int group = 0; group < 5; ++group)
+    if (effectsOnly)
+    {
+        CardComponent::paint (g);
+        g.setFont (sectionFont()); g.setColour (kTextDim);
+        g.drawText ("CREATIVE", 15, 11, getWidth() - 92, 20,
+                    juce::Justification::centredLeft, false);
+        const auto add = juce::Rectangle<int> (getWidth() - 86, 8, 72, 24);
+        g.setColour (kInset); g.fillRoundedRectangle (add.toFloat(), 6.0f);
+        g.setColour (kCardBorder); g.drawRoundedRectangle (add.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (kTextSoft); g.setFont (uiFont (9.5f, true));
+        g.drawText ("ORDER", add, juce::Justification::centred, false);
+    }
+    else
+        g.fillAll (kCard);
+
+    auto* railViewport = effectsOnly ? nullptr : findParentComponentOfClass<juce::Viewport>();
+    const int viewTop = railViewport != nullptr ? railViewport->getViewPositionY() : 0;
+    const int viewBottom = railViewport != nullptr ? viewTop + railViewport->getHeight() : getHeight();
+    int y = effectsOnly ? 40 : 0;
+    int sequence = 1;
+    for (int group = 0; group < 4; ++group)
     {
         if (! groupVisible (group)) continue;
         if (! effectsOnly)
         {
-            g.setColour (kCardBorder);
-            g.fillRect (15, y + 1, getWidth() - 30, 1);
-            g.setColour (kTextSoft); g.setFont (uiFont (11.5f, true));
-            g.drawText (moduleGroupNames[(size_t) group], 16, y + 4, getWidth() - 32, 20,
-                        juce::Justification::centredLeft, false);
-            y += 27;
+            if (y >= viewTop && y + 24 <= viewBottom)
+            {
+                g.setColour (kCardBorder);
+                g.fillRect (15, y + 1, getWidth() - 30, 1);
+                g.setColour (kTextDim); g.setFont (groupFont());
+                g.drawText (juce::String (moduleGroupNames[(size_t) group]).toUpperCase(),
+                            16, y + 2, getWidth() - 32, 19,
+                            juce::Justification::centredLeft, false);
+            }
+            y += 24;
         }
         for (int id : orderCache)
         {
-            if (moduleGroup (id) != group || (! enabledCache[(size_t) id] && id != (int) Module::limiter)) continue;
+            if (moduleDisplayGroup (id) != group) continue;
             const auto r = rowBounds (id);
-            if (selected == id) { g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 7); }
-            g.setColour (selected == id ? kText : kTextSoft); g.setFont (uiFont (12.5f, selected == id));
-            g.drawText (moduleNames[(size_t) id], r.getX() + 8, r.getY(), r.getWidth() - 50, r.getHeight(),
-                        juce::Justification::centredLeft, false);
-            if (id != (int) Module::limiter)
+            if (! effectsOnly && (r.getY() < viewTop || r.getBottom() > viewBottom))
             {
-                g.setColour (kTextDim); g.setFont (uiFont (13, true));
-                const int right = r.getRight() - (effectsOnly ? 24 : 0);
-                g.drawText (juce::String::charToString (0x2191), right - 42, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
-                g.drawText (juce::String::charToString (0x2193), right - 21, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
-                if (effectsOnly)
+                y += rowHeight();
+                ++sequence;
+                continue;
+            }
+            const bool enabled = enabledCache[(size_t) id];
+            if (selected == id)
+            {
+                g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 6.0f);
+                g.setColour (kAmberBorder); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+            }
+            if (hasKeyboardFocus (false) && selected == id)
+            {
+                g.setColour (kAccentLight);
+                g.drawRoundedRectangle (r.toFloat().expanded (1.0f), 6.0f, 1.4f);
+            }
+
+            const float ledD = 7.0f;
+            int textLeft = r.getX() + 23;
+            int textRight = r.getRight() - (effectsOnly ? 26 : 8);
+            if (effectsOnly)
+            {
+                g.setColour (enabled ? kAccent : juce::Colour (0xFF4A5160));
+                g.fillEllipse ((float) r.getX() + 10.0f, (float) r.getCentreY() - ledD * 0.5f, ledD, ledD);
+            }
+            else
+            {
+                g.setColour (selected == id ? kTextSoft : kTextDim);
+                g.setFont (numFont (9.5f, false));
+                g.drawText (juce::String (sequence).paddedLeft ('0', 2), r.getX() + 8, r.getY(), 20,
+                            r.getHeight(), juce::Justification::centredLeft, false);
+                textLeft = r.getX() + 32;
+                const float ledX = (float) r.getRight() - 11.0f;
+                if (enabled)
                 {
-                    g.setColour (kTextSoft);
-                    g.drawText (juce::String::charToString (0x00d7), r.getRight() - 23, r.getY(), 22, r.getHeight(),
-                                juce::Justification::centred, false);
+                    g.setColour (kAccent);
+                    g.fillEllipse (ledX - ledD * 0.5f, (float) r.getCentreY() - ledD * 0.5f, ledD, ledD);
+                }
+                else
+                {
+                    g.setColour (kTextDim);
+                    g.drawEllipse (ledX - ledD * 0.5f + 0.6f, (float) r.getCentreY() - ledD * 0.5f + 0.6f,
+                                   ledD - 1.2f, ledD - 1.2f, 1.2f);
+                }
+                if (selected == id)
+                {
+                    const auto active = juce::Rectangle<int> (r.getRight() - 54, r.getY(), 37, r.getHeight());
+                    g.setColour (kAccent);
+                    g.setFont (uiFont (9.0f, true));
+                    g.drawText ("Active", active, juce::Justification::centred, false);
+                    textRight = active.getX() - 4;
+                }
+                else
+                {
+                    const float gripX = (float) r.getRight() - 29.0f;
+                    g.setColour (kTextDim);
+                    for (int gripRow = 0; gripRow < 3; ++gripRow)
+                    {
+                        const float gripY = (float) r.getCentreY() + ((float) gripRow - 1.0f) * 3.0f;
+                        g.drawLine (gripX - 3.0f, gripY, gripX + 3.0f, gripY, 1.0f);
+                    }
+                    textRight = r.getRight() - 37;
                 }
             }
+            if (! effectsOnly && enabled && id == (int) Module::pitch && selected != id)
+                textRight -= 36;
+            g.setColour (enabled ? kText : kTextSoft);
+            g.setFont (uiFont (effectsOnly ? 11.0f : 10.5f, selected == id));
+            g.drawText (moduleNames[(size_t) id], textLeft, r.getY(), textRight - textLeft, r.getHeight(),
+                        juce::Justification::centredLeft, false);
+
+            if (! effectsOnly && enabled && id == (int) Module::pitch)
+            {
+                const int tagRight = r.getRight() - (selected == id ? 58 : 38);
+                g.setColour (kTextDim);
+                g.setFont (makeFont ("Segoe UI", 8.5f, true, 0.04f));
+                g.drawText ("40 ms", tagRight - 34, r.getY(), 34, r.getHeight(),
+                            juce::Justification::centredRight, false);
+            }
+
+            if (effectsOnly)
+            {
+                const float cx = (float) r.getRight() - 13.0f;
+                const float cy = (float) r.getCentreY();
+                g.setColour (selected == id ? kTextSoft : kTextDim);
+                g.drawLine (cx - 3.0f, cy - 3.0f, cx + 3.0f, cy + 3.0f, 1.3f);
+                g.drawLine (cx + 3.0f, cy - 3.0f, cx - 3.0f, cy + 3.0f, 1.3f);
+            }
+            else if (effectsOnly && id != (int) Module::limiter && selected == id)
+            {
+                const int right = r.getRight();
+                const auto at = std::find (orderCache.begin(), orderCache.end(), id);
+                bool canMoveUp = false, canMoveDown = false;
+                for (auto it = at; it != orderCache.begin();)
+                {
+                    --it;
+                    if (moduleGroup (*it) != moduleGroup (id)) break;
+                    if (enabledCache[(size_t) *it]) { canMoveUp = true; break; }
+                }
+                for (auto it = at + 1; it != orderCache.end(); ++it)
+                {
+                    if (moduleGroup (*it) != moduleGroup (id)) break;
+                    if (enabledCache[(size_t) *it]) { canMoveDown = true; break; }
+                }
+                g.setColour (canMoveUp ? kTextSoft : kTextMuted.withAlpha (0.45f)); g.setFont (uiFont (11, true));
+                g.drawText (juce::String::charToString (0x2191), right - 40, r.getY(), 18, r.getHeight(), juce::Justification::centred, false);
+                g.setColour (canMoveDown ? kTextSoft : kTextMuted.withAlpha (0.45f));
+                g.drawText (juce::String::charToString (0x2193), right - 21, r.getY(), 18, r.getHeight(), juce::Justification::centred, false);
+            }
             y += rowHeight();
+            if (! effectsOnly) ++sequence;
         }
-    }
-    if (effectsOnly && ! groupVisible (3))
-    {
-        g.setColour (kTextMuted); g.setFont (uiFont (11.5f));
-        g.drawText ("Use + to add an effect", 16, 40, getWidth() - 32, 25, juce::Justification::centredLeft, false);
     }
     if (! effectsOnly)
     {
+        if (y >= viewTop && y + 24 <= viewBottom)
+        {
+            g.setColour (kCardBorder);
+            g.fillRect (15, y + 1, getWidth() - 30, 1);
+            g.setColour (kTextDim); g.setFont (groupFont());
+            g.drawText ("SYSTEM", 16, y + 2, getWidth() - 32, 19,
+                        juce::Justification::centredLeft, false);
+        }
+        y += 24;
         const auto r = rowBounds (moduleCount);
-        if (selected == moduleCount) { g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 7); }
-        g.setColour (kTextSoft); g.setFont (uiFont (12.5f, selected == moduleCount));
-        g.drawText ("Global", r.getX() + 8, r.getY(), r.getWidth() - 16, r.getHeight(), juce::Justification::centredLeft, false);
+        const bool globalFullyVisible = r.getY() >= viewTop && r.getBottom() <= viewBottom;
+        if (globalFullyVisible && selected == moduleCount)
+        {
+            g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 6.0f);
+            g.setColour (kAmberBorder); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        }
+        if (globalFullyVisible)
+        {
+            const float ledD = 7.0f;
+            g.setColour (selected == moduleCount ? kAccent : juce::Colour (0xFF4A5160));
+            g.fillEllipse ((float) r.getRight() - 11.0f - ledD * 0.5f,
+                           (float) r.getCentreY() - ledD * 0.5f, ledD, ledD);
+            g.setColour (selected == moduleCount ? kText : kTextSoft); g.setFont (uiFont (11.0f, selected == moduleCount));
+            g.drawText ("Global controls", r.getX() + 12, r.getY(), r.getWidth() - 36, r.getHeight(),
+                        juce::Justification::centredLeft, false);
+        }
     }
+}
+
+//==============================================================================
+void ChainStripViewport::paintOverChildren (juce::Graphics& g)
+{
+    auto* viewed = getViewedComponent();
+    if (viewed == nullptr || viewed->getWidth() <= getWidth()) return;
+    const int fadeWidth = juce::jmin (24, getWidth() / 8);
+    if (getViewPositionX() > 0)
+    {
+        juce::ColourGradient fade (kCard, 0.0f, 0.0f, kCard.withAlpha (0.0f), (float) fadeWidth, 0.0f, false);
+        g.setGradientFill (fade);
+        g.fillRect (0, 0, fadeWidth, getHeight());
+    }
+    if (getViewPositionX() + getWidth() < viewed->getWidth())
+    {
+        juce::ColourGradient fade (kCard.withAlpha (0.0f), (float) (getWidth() - fadeWidth), 0.0f,
+                                  kCard, (float) getWidth(), 0.0f, false);
+        g.setGradientFill (fade);
+        g.fillRect (getWidth() - fadeWidth, 0, fadeWidth, getHeight());
+    }
+}
+
+SignalChainBar::SignalChainBar (TurdPolishAudioProcessor& p) : proc (p)
+{
+    setWantsKeyboardFocus (true);
+    setTitle ("Signal chain. Use left and right arrows to reorder, up and down to select, A to add a processor, and G for Global controls.");
+    setTooltip ("Select a processor to edit it. Drag a tab to reorder. Bypassed processors stay in the chain.");
+    refreshEnabledStates();
+}
+
+int SignalChainBar::tabWidth (int module) const
+{
+    const auto font = uiFont (11.5f, module == selected);
+    const float textWidth = juce::GlyphArrangement::getStringWidth (font, moduleNames[(size_t) module]);
+    return juce::jlimit (118, 196, juce::roundToInt (textWidth + 58.0f));
+}
+
+std::vector<int> SignalChainBar::visibleModules (int excluding) const
+{
+    std::vector<int> visible;
+    visible.reserve (moduleCount);
+    for (const int module : orderCache)
+        if (module != excluding && insertedCache[(size_t) module]) visible.push_back (module);
+    if (std::find (visible.begin(), visible.end(), (int) Module::limiter) == visible.end())
+        visible.push_back ((int) Module::limiter);
+    return visible;
+}
+
+int SignalChainBar::getContentWidth() const
+{
+    int width = 16 + 28;
+    for (const int module : visibleModules()) width += tabWidth (module) + 18;
+    return width;
+}
+
+juce::Rectangle<int> SignalChainBar::rowBounds (int module) const
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || ! insertedCache[(size_t) module]) return {};
+    int x = 8;
+    for (const int id : visibleModules())
+    {
+        const auto bounds = juce::Rectangle<int> (x, 6, tabWidth (id), 34);
+        if (id == module) return bounds;
+        x += bounds.getWidth() + 18;
+    }
+    return {};
+}
+
+void SignalChainBar::setSelected (int module)
+{
+    if (selected == module) return;
+    selected = module;
+    scrollSelectionIntoView();
+    repaint();
+}
+
+void SignalChainBar::refreshEnabledStates()
+{
+    bool membershipChanged = false;
+    bool changed = false;
+    const auto params = proc.getDisplayedChainParams();
+    const auto order = resolveModuleOrder (params.modulePositions, params.chainOrder);
+    if (order != orderCache) { orderCache = order; changed = true; }
+    for (int id = 0; id < moduleCount; ++id)
+    {
+        const auto* value = proc.getAPVTS().getRawParameterValue (moduleEnabledId (id));
+        const bool enabled = value != nullptr && value->load (std::memory_order_relaxed) > 0.5f;
+        const bool inserted = proc.isModuleInserted (id);
+        if (enabledCache[(size_t) id] != enabled) { enabledCache[(size_t) id] = enabled; changed = true; }
+        if (insertedCache[(size_t) id] != inserted)
+        {
+            insertedCache[(size_t) id] = inserted;
+            membershipChanged = changed = true;
+        }
+    }
+    if (membershipChanged && getWidth() > 0)
+        setSize (getContentWidth(), getContentHeight());
+    if (changed) repaint();
+}
+
+void SignalChainBar::scrollSelectionIntoView()
+{
+    auto* viewport = findParentComponentOfClass<juce::Viewport>();
+    const auto bounds = rowBounds (selected);
+    if (viewport == nullptr || bounds.isEmpty()) return;
+    const int left = viewport->getViewPositionX();
+    const int right = left + viewport->getWidth();
+    if (bounds.getX() < left)
+        viewport->setViewPosition (bounds.getX(), 0);
+    else if (bounds.getRight() > right)
+        viewport->setViewPosition (bounds.getRight() - viewport->getWidth(), 0);
+}
+
+void SignalChainBar::setParameter (const char* id, float value)
+{
+    if (auto* parameter = proc.getAPVTS().getParameter (id))
+    {
+        const float normalized = parameter->convertTo0to1 (value);
+        if (std::abs (parameter->getValue() - normalized) < 0.00001f) return;
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost (normalized);
+        parameter->endChangeGesture();
+    }
+}
+
+void SignalChainBar::writeOrder (const ModuleOrder& order)
+{
+    setParameter (pid::chainOrder, 0.0f);
+    for (int position = 0; position < moduleCount; ++position)
+        setParameter (modulePositionIds[(size_t) order[(size_t) position]], (float) position);
+    refreshEnabledStates();
+}
+
+void SignalChainBar::resetOrder()
+{
+    for (int module = 0; module < moduleCount; ++module)
+        setParameter (modulePositionIds[(size_t) module], (float) defaultModulePositions[(size_t) module]);
+    setParameter (pid::chainOrder, 0.0f);
+    refreshEnabledStates();
+}
+
+void SignalChainBar::openOrderMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Processor order");
+    if (orderCache != defaultModuleOrder)
+        menu.addSectionHeader ("Custom order changes how processors interact.");
+    else
+        menu.addSectionHeader ("Default signal path");
+    menu.addItem (1, "Reset to default order", orderCache != defaultModuleOrder);
+    juce::Component::SafePointer<SignalChainBar> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int result)
+    {
+        if (safe != nullptr && result == 1) safe->resetOrder();
+    });
+}
+
+int SignalChainBar::gapCentreX (int gap) const
+{
+    const auto visible = visibleModules();
+    if (visible.empty()) return 16;
+    if (gap <= 0) return 16;
+    if (gap >= (int) visible.size()) return rowBounds (visible.back()).getRight() + 9;
+    return (rowBounds (visible[(size_t) gap - 1]).getRight()
+            + rowBounds (visible[(size_t) gap]).getX()) / 2;
+}
+
+int SignalChainBar::gapAtX (int x) const
+{
+    const auto visible = visibleModules();
+    for (int gap = 0; gap <= (int) visible.size(); ++gap)
+        if (std::abs (x - gapCentreX (gap)) <= 9) return gap;
+    return -1;
+}
+
+void SignalChainBar::moveModuleToGap (int module, int requestedGap)
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || module == (int) Module::limiter) return;
+    auto visible = visibleModules();
+    const auto sourceIt = std::find (visible.begin(), visible.end(), module);
+    const int sourceIndex = sourceIt == visible.end() ? -1 : (int) std::distance (visible.begin(), sourceIt);
+    if (sourceIndex >= 0 && requestedGap > sourceIndex) --requestedGap;
+    auto remaining = visibleModules (module);
+    requestedGap = juce::jlimit (0, juce::jmax (0, (int) remaining.size() - 1), requestedGap);
+
+    const int targetModule = requestedGap < (int) remaining.size()
+        ? remaining[(size_t) requestedGap] : (int) Module::limiter;
+    std::vector<int> movable (orderCache.begin(), orderCache.end() - 1);
+    const auto current = std::find (movable.begin(), movable.end(), module);
+    if (current != movable.end()) movable.erase (current);
+    const auto target = std::find (movable.begin(), movable.end(), targetModule);
+    const int targetIndex = target == movable.end() ? (int) movable.size()
+                                                     : (int) std::distance (movable.begin(), target);
+    movable.insert (movable.begin() + targetIndex, module);
+    ModuleOrder next {};
+    std::copy (movable.begin(), movable.end(), next.begin());
+    next.back() = (int) Module::limiter;
+    writeOrder (next);
+}
+
+void SignalChainBar::moveModule (int module, int direction)
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || module == (int) Module::limiter) return;
+    const auto visible = visibleModules();
+    const auto current = std::find (visible.begin(), visible.end(), module);
+    if (current == visible.end()) return;
+    const int index = (int) std::distance (visible.begin(), current);
+    if (direction < 0 && index > 0)
+        moveModuleToGap (module, index - 1);
+    else if (direction > 0 && index + 1 < (int) visible.size()
+             && visible[(size_t) index + 1] != (int) Module::limiter)
+        moveModuleToGap (module, index + 2);
+}
+
+void SignalChainBar::insertModule (int module, int gap)
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || module == (int) Module::limiter
+        || proc.isModuleInserted (module)) return;
+    moveModuleToGap (module, gap);
+    proc.setModuleInserted (module, true);
+    setParameter (moduleEnabledId (module), 1.0f);
+    refreshEnabledStates();
+    setSelected (module);
+    if (onSelect) onSelect (module);
+}
+
+void SignalChainBar::removeModule (int module)
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || module == (int) Module::limiter) return;
+    proc.setModuleInserted (module, false);
+    setParameter (moduleEnabledId (module), 0.0f);
+    refreshEnabledStates();
+    if (selected == module)
+    {
+        selected = (int) Module::limiter;
+        if (onSelect) onSelect (selected);
+    }
+}
+
+void SignalChainBar::showAddMenu (int gap)
+{
+    juce::PopupMenu menu;
+    bool any = false;
+    for (int group = 0; group < 4; ++group)
+    {
+        juce::PopupMenu groupMenu;
+        for (const int module : defaultModuleOrder)
+            if (module != (int) Module::limiter && moduleDisplayGroup (module) == group
+                && ! proc.isModuleInserted (module))
+                groupMenu.addItem (module + 1, moduleNames[(size_t) module]);
+        if (groupMenu.getNumItems() > 0)
+        {
+            menu.addSectionHeader (moduleGroupNames[(size_t) group]);
+            menu.addSubMenu (moduleGroupNames[(size_t) group], groupMenu);
+            any = true;
+        }
+    }
+    if (! any) menu.addItem (1000, "All movable processors are inserted", false);
+    juce::Component::SafePointer<SignalChainBar> safe (this);
+    const auto target = localAreaToGlobal (juce::Rectangle<int> (gapCentreX (gap) - 2, 6, 4, 34));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (target),
+        [safe, gap] (int result)
+        {
+            if (safe != nullptr && result > 0 && result <= moduleCount)
+                safe->insertModule (result - 1, gap);
+        });
+}
+
+void SignalChainBar::paint (juce::Graphics& g)
+{
+    CardComponent::paint (g);
+    const auto visible = visibleModules();
+    for (int gap = 0; gap <= (int) visible.size(); ++gap)
+    {
+        const bool showPlus = gap == hoveredGap || gap == dropGap;
+        const float cx = (float) gapCentreX (gap);
+        if (gap == dropGap)
+        {
+            g.setColour (kAccent);
+            g.fillRoundedRectangle (cx - 1.5f, 4.0f, 3.0f, 38.0f, 1.5f);
+        }
+        if (showPlus)
+        {
+            g.setColour (kAmberBg);
+            g.fillEllipse (cx - 9.0f, 13.0f, 18.0f, 18.0f);
+            g.setColour (kAccent);
+            g.drawEllipse (cx - 9.0f, 13.0f, 18.0f, 18.0f, 1.0f);
+            g.drawLine (cx - 4.0f, 22.0f, cx + 4.0f, 22.0f, 1.4f);
+            g.drawLine (cx, 18.0f, cx, 26.0f, 1.4f);
+        }
+    }
+    for (const int module : visible)
+    {
+        const auto bounds = rowBounds (module);
+        const bool isSelected = selected == module;
+        const bool enabled = enabledCache[(size_t) module];
+        g.setColour (isSelected ? kAccentFill : (enabled ? kControl : kInset));
+        g.fillRoundedRectangle (bounds.toFloat(), 7.0f);
+        g.setColour (isSelected ? kAmberBorder : kCardBorder);
+        g.drawRoundedRectangle (bounds.toFloat().reduced (0.5f), 7.0f, 1.0f);
+        const float led = 8.0f;
+        const float ledX = (float) bounds.getX() + 14.0f;
+        const float ledY = (float) bounds.getCentreY() - led * 0.5f;
+        if (enabled)
+        {
+            g.setColour (kAccent);
+            g.fillEllipse (ledX, ledY, led, led);
+        }
+        else
+        {
+            g.setColour (kTextDim);
+            g.drawEllipse (ledX + 0.6f, ledY + 0.6f, led - 1.2f, led - 1.2f, 1.2f);
+        }
+        const int rightInset = hoveredModule == module && module != (int) Module::limiter ? 34 : 24;
+        g.setColour (enabled ? kText : kTextDim);
+        g.setFont (uiFont (11.5f, isSelected));
+        g.drawFittedText (moduleNames[(size_t) module], bounds.getX() + 28, bounds.getY(),
+                          bounds.getWidth() - 28 - rightInset, bounds.getHeight(),
+                          juce::Justification::centredLeft, 1, 0.92f);
+        if (module != (int) Module::limiter)
+        {
+            const float gripX = (float) bounds.getRight() - 12.0f;
+            g.setColour (isSelected ? kTextSoft : kTextDim);
+            for (int row = -1; row <= 1; ++row)
+            {
+                const float y = (float) bounds.getCentreY() + (float) row * 4.0f;
+                g.fillEllipse (gripX - 2.0f, y - 1.0f, 2.0f, 2.0f);
+                g.fillEllipse (gripX + 2.0f, y - 1.0f, 2.0f, 2.0f);
+            }
+        }
+        if (hoveredModule == module && module != (int) Module::limiter)
+        {
+            const float x = (float) bounds.getRight() - 27.0f;
+            const float y = (float) bounds.getCentreY();
+            g.setColour (kStatusWarn.withAlpha (0.15f));
+            g.fillEllipse (x - 7.0f, y - 7.0f, 14.0f, 14.0f);
+            g.setColour (kStatusWarn);
+            g.drawLine (x - 3.0f, y - 3.0f, x + 3.0f, y + 3.0f, 1.2f);
+            g.drawLine (x + 3.0f, y - 3.0f, x - 3.0f, y + 3.0f, 1.2f);
+        }
+    }
+}
+
+void SignalChainBar::mouseDown (const juce::MouseEvent& event)
+{
+    grabKeyboardFocus();
+    if (const int gap = gapAtX (event.x); gap >= 0)
+    {
+        showAddMenu (gap);
+        return;
+    }
+    for (const int module : visibleModules())
+    {
+        const auto bounds = rowBounds (module);
+        if (! bounds.contains (event.getPosition())) continue;
+        if (hoveredModule == module && module != (int) Module::limiter
+            && event.x >= bounds.getRight() - 34)
+        {
+            removeModule (module);
+            return;
+        }
+        setSelected (module);
+        if (onSelect) onSelect (module);
+        dragModule = module == (int) Module::limiter ? -1 : module;
+        dragging = false;
+        dropGap = -1;
+        setMouseCursor (dragModule >= 0 ? juce::MouseCursor::DraggingHandCursor
+                                         : juce::MouseCursor::PointingHandCursor);
+        return;
+    }
+}
+
+void SignalChainBar::mouseMove (const juce::MouseEvent& event)
+{
+    int moduleUnderPointer = -1;
+    for (const int module : visibleModules())
+        if (rowBounds (module).contains (event.getPosition())) { moduleUnderPointer = module; break; }
+    const int gap = moduleUnderPointer < 0 ? gapAtX (event.x) : -1;
+    if (hoveredModule != moduleUnderPointer || hoveredGap != gap)
+    {
+        hoveredModule = moduleUnderPointer;
+        hoveredGap = gap;
+        repaint();
+    }
+    setMouseCursor ((moduleUnderPointer >= 0 || gap >= 0) ? juce::MouseCursor::PointingHandCursor
+                                                          : juce::MouseCursor::NormalCursor);
+}
+
+void SignalChainBar::mouseExit (const juce::MouseEvent&)
+{
+    hoveredModule = hoveredGap = -1;
+    repaint();
+}
+
+void SignalChainBar::mouseDrag (const juce::MouseEvent& event)
+{
+    if (dragModule < 0 || ! event.mouseWasDraggedSinceMouseDown()) return;
+    dragging = true;
+    dropGap = gapAtX (event.x);
+    repaint();
+}
+
+void SignalChainBar::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging && dropGap >= 0) moveModuleToGap (dragModule, dropGap);
+    dragModule = dropGap = -1;
+    dragging = false;
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    repaint();
+}
+
+void SignalChainBar::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+        viewport->setViewPosition (juce::jmax (0, viewport->getViewPositionX()
+            - juce::roundToInt ((wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY) * 90.0f)), 0);
+}
+
+bool SignalChainBar::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress ('o', juce::ModifierKeys::noModifiers, 0)) { openOrderMenu(); return true; }
+    if (key == juce::KeyPress ('a', juce::ModifierKeys::noModifiers, 0))
+    {
+        const auto visible = visibleModules();
+        showAddMenu ((int) visible.size());
+        return true;
+    }
+    if (key == juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 0))
+    {
+        if (onSelect) onSelect (moduleCount);
+        return true;
+    }
+    if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+    {
+        if (onSelect) onSelect (selected);
+        return true;
+    }
+    const bool left = key.getKeyCode() == juce::KeyPress::leftKey;
+    const bool right = key.getKeyCode() == juce::KeyPress::rightKey;
+    if (left || right)
+    {
+        if (key.getModifiers().isShiftDown())
+            moveModule (selected, left ? -1 : 1);
+        else
+        {
+            const auto visible = visibleModules();
+            const auto current = std::find (visible.begin(), visible.end(), selected);
+            const int index = current == visible.end() ? 0 : (int) std::distance (visible.begin(), current);
+            const int next = juce::jlimit (0, (int) visible.size() - 1,
+                index + (left ? -1 : 1));
+            setSelected (visible[(size_t) next]);
+            if (onSelect) onSelect (selected);
+        }
+        return true;
+    }
+    const int keyCode = key.getKeyCode();
+    if (keyCode == juce::KeyPress::upKey || keyCode == juce::KeyPress::downKey
+        || keyCode == juce::KeyPress::homeKey || keyCode == juce::KeyPress::endKey)
+    {
+        const auto visible = visibleModules();
+        if (visible.empty()) return false;
+        const auto current = std::find (visible.begin(), visible.end(), selected);
+        int index = current == visible.end() ? 0 : (int) std::distance (visible.begin(), current);
+        if (keyCode == juce::KeyPress::homeKey) index = 0;
+        else if (keyCode == juce::KeyPress::endKey) index = (int) visible.size() - 1;
+        else index = juce::jlimit (0, (int) visible.size() - 1,
+            index + (keyCode == juce::KeyPress::upKey ? -1 : 1));
+        setSelected (visible[(size_t) index]);
+        if (onSelect) onSelect (selected);
+        return true;
+    }
+    return false;
 }
 
 //==============================================================================
@@ -2504,8 +3986,9 @@ void VisualEq::setNodeValue (const char* id, float v)
 
 juce::Rectangle<float> VisualEq::plotBounds() const
 {
-    return { 32.0f, 42.0f, std::max (20.0f, (float) getWidth() - 42.0f),
-             std::max (40.0f, (float) getHeight() - 167.0f) };
+    const float bottomChrome = getWidth() >= 460 ? 128.0f : 154.0f;
+    return { 32.0f, 38.0f, std::max (20.0f, (float) getWidth() - 42.0f),
+             std::max (48.0f, (float) getHeight() - bottomChrome) };
 }
 float VisualEq::xForHz (float hz) const
 {
@@ -2527,42 +4010,49 @@ void VisualEq::paint (juce::Graphics& g)
 {
     auto b = plotBounds();
     g.setColour (kInset);
-    g.fillRoundedRectangle (b, 5);
+    g.fillRoundedRectangle (b, 8.0f);
     for (int i = 0; i < (int) eqRegions.size(); ++i)
     {
         const auto& region = eqRegions[i];
-        const juce::Colour colour (region.colour);
         const float left = xForHz (region.low), right = xForHz (region.high);
-        g.setColour (colour.withAlpha (hoveredRegion == i ? .12f : .045f));
-        g.fillRect (left, b.getY(), right - left, b.getHeight());
-        const juce::Rectangle<float> strip (left + 1, 1, std::max (0.0f, right - left - 2), 32);
-        g.setColour (colour.withAlpha (hoveredRegion == i ? .36f : .18f));
-        g.fillRoundedRectangle (strip, 3);
-        g.setColour (colour);
-        g.fillRect (strip.getX() + 2, strip.getY(), std::max (0.0f, strip.getWidth() - 4), 2.0f);
-        g.setFont (uiFont (11.0f, true));
+        if (hoveredRegion == i)
+        {
+            g.setColour (kAccent.withAlpha (0.06f));
+            g.fillRect (left, b.getY(), right - left, b.getHeight());
+        }
+        const juce::Rectangle<float> chip (left + 1.5f, 2.0f, std::max (0.0f, right - left - 3.0f), 30.0f);
+        g.setColour (hoveredRegion == i ? kHover : kControl);
+        g.fillRoundedRectangle (chip, 5.0f);
+        g.setColour (hoveredRegion == i ? kAmberBorder : kCardBorder);
+        g.drawRoundedRectangle (chip.reduced (0.5f), 5.0f, 1.0f);
+        g.setFont (uiFont (10.0f, true));
         g.setColour (kText);
-        g.drawFittedText (region.name, strip.toNearestInt().withTrimmedTop (3).withHeight (15),
+        g.drawFittedText (region.name, chip.toNearestInt().withTrimmedTop (2).withHeight (14),
                           juce::Justification::centred, 1, .8f);
-        g.setFont (uiFont (9.5f));
-        g.setColour (kTextSoft);
-        g.drawFittedText (region.range, strip.toNearestInt().withTrimmedTop (18).withHeight (13),
-                          juce::Justification::centred, 1, .8f);
+        g.setFont (makeFont ("Segoe UI", 9.5f, false));
+        g.setColour (kTextMuted);
+        const auto rangeTxt = chip.getWidth() >= 76.0f
+            ? "(" + juce::String (region.range) + ")" : juce::String (region.range);
+        g.drawFittedText (rangeTxt,
+                          chip.toNearestInt().withTrimmedTop (15).withHeight (13),
+                          juce::Justification::centred, 1, .72f);
     }
-    g.setFont (uiFont (10));
+    g.setColour (kCardBorder);
+    g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, 1.0f);
+    g.setFont (numFont (9.0f, false));
     for (float db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f })
     {
         float y = yForDb (db);
-        g.setColour (db == 0 ? kTextMuted : kTrack);
-        g.drawHorizontalLine ((int) y, b.getX(), b.getRight());
+        g.setColour (db == 0 ? kCardBorder.withAlpha (0.85f) : kCardBorder.withAlpha (0.45f));
+        g.drawHorizontalLine ((int) y, b.getX() + 1.0f, b.getRight() - 1.0f);
         g.setColour (kTextDim);
         g.drawText (juce::String ((int) db), 0, (int)y - 7, 27, 14, juce::Justification::centredRight, false);
     }
     for (float hz : { 20.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f })
     {
         float x = xForHz (hz);
-        g.setColour (kTrack);
-        g.drawVerticalLine ((int) x, b.getY(), b.getBottom());
+        g.setColour (kCardBorder.withAlpha (0.45f));
+        g.drawVerticalLine ((int) x, b.getY() + 1.0f, b.getBottom() - 1.0f);
         g.setColour (kTextDim);
         juce::String label = hz >= 1000 ? juce::String ((int) (hz/1000)) + "k" : juce::String ((int) hz);
         g.drawText (label, (int)x - 17, (int)b.getBottom() + 2, 34, 14, juce::Justification::centred, false);
@@ -2576,48 +4066,127 @@ void VisualEq::paint (juce::Graphics& g)
         filters[5].setPeak (sr, value (pid::extraEqFreq[0]), value (pid::extraEqGain[0]), value (pid::extraEqQ[0]));
     if (value (pid::extraEqEnabled[1]) > .5f)
         filters[6].setHighShelf (sr, value (pid::extraEqFreq[1]), value (pid::extraEqGain[1]), value (pid::extraEqQ[1]));
-    juce::Path curve;
-    for (int n = 0; n <= (int)b.getWidth(); ++n)
+
+    const float zeroY = yForDb (0.0f);
+    juce::Path curve, curveFill, bandPreview;
+    const bool showBandPreview = selected >= 0 && selected < 7
+        && (selected < 5 || value (pid::extraEqEnabled[selected - 5]) > .5f);
+
+    for (int n = 0; n <= (int) b.getWidth(); ++n)
     {
-        float hz = hzForX (b.getX() + n);
-        auto z = std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * hz / sr);
-        double mag = 1;
+        const float px = b.getX() + (float) n;
+        const float hz = hzForX (px);
+        const auto z = std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * hz / sr);
+        double mag = 1.0;
         for (auto& f : filters)
             mag *= std::abs ((f.b0 + f.b1*z + f.b2*z*z) / (1.0 + f.a1*z + f.a2*z*z));
-        float db = (float) (20 * std::log10 (std::max (1e-8, mag)));
-        float y = juce::jlimit (b.getY(), b.getBottom(), yForDb (db));
-        if (n == 0) curve.startNewSubPath (b.getX(), y); else curve.lineTo (b.getX() + n, y);
+        const float db = (float) (20.0 * std::log10 (std::max (1e-8, mag)));
+        const float y = juce::jlimit (b.getY(), b.getBottom(), yForDb (db));
+        if (n == 0)
+        {
+            curve.startNewSubPath (px, y);
+            curveFill.startNewSubPath (px, zeroY);
+            curveFill.lineTo (px, y);
+        }
+        else
+        {
+            curve.lineTo (px, y);
+            curveFill.lineTo (px, y);
+        }
+        if (showBandPreview)
+        {
+            const auto& bf = filters[(size_t) selected];
+            const double bMag = std::abs ((bf.b0 + bf.b1*z + bf.b2*z*z) / (1.0 + bf.a1*z + bf.a2*z*z));
+            const float bDb = (float) (20.0 * std::log10 (std::max (1e-8, bMag)));
+            const float by = juce::jlimit (b.getY(), b.getBottom(), yForDb (bDb));
+            if (n == 0) bandPreview.startNewSubPath (px, by); else bandPreview.lineTo (px, by);
+        }
     }
-    bool enabled = value (pid::eqEnabled) > .5f;
+    curveFill.lineTo (b.getRight(), zeroY);
+    curveFill.closeSubPath();
+
+    const bool enabled = value (pid::eqEnabled) > .5f;
+    if (enabled)
+    {
+        juce::Graphics::ScopedSaveState clipSave (g);
+        g.reduceClipRegion (b.reduced (1.0f).toNearestInt());
+        g.setColour (kAccentFill);
+        g.fillPath (curveFill);
+        if (showBandPreview)
+        {
+            g.setColour (kAccent.withAlpha (0.40f));
+            g.strokePath (bandPreview, juce::PathStrokeType (1.2f));
+        }
+    }
     g.setColour (enabled ? kAccent : kTextMuted);
     g.strokePath (curve, juce::PathStrokeType (2.2f));
+
     for (int i = 0; i < 7; ++i)
     {
-        float x = xForHz (value (eqNodeFrequency (i)));
-        float y = yForDb (i == 0 ? -3.0f : value (eqNodeGain (i)));
-        const bool active = i < 5 || value (pid::extraEqEnabled[i-5]) > .5f;
-        g.setColour (! active ? kTextMuted : i == selected ? kAmber : kAccent);
-        g.fillEllipse (x-9, y-9, 18, 18);
-        g.setColour (kDark);
-        g.setFont (uiFont (10, true));
-        g.drawText (i == 0 ? "H" : juce::String (i), (int)x-9, (int)y-9, 18, 18, juce::Justification::centred, false);
+        const float x = xForHz (value (eqNodeFrequency (i)));
+        const float y = yForDb (i == 0 ? -3.0f : value (eqNodeGain (i)));
+        const bool active = i < 5 || value (pid::extraEqEnabled[i - 5]) > .5f;
+        const bool isSel = i == selected;
+        if (isSel && active)
+        {
+            g.setColour (kAccent.withAlpha (0.28f));
+            g.fillEllipse (x - 12.0f, y - 12.0f, 24.0f, 24.0f);
+            g.setColour (kAccent);
+            g.fillEllipse (x - 9.0f, y - 9.0f, 18.0f, 18.0f);
+            g.setColour (kDark);
+        }
+        else if (active)
+        {
+            g.setColour (kCard);
+            g.fillEllipse (x - 9.0f, y - 9.0f, 18.0f, 18.0f);
+            g.setColour (kAccent);
+            g.drawEllipse (x - 8.1f, y - 8.1f, 16.2f, 16.2f, 1.8f);
+            g.setColour (kText);
+        }
+        else
+        {
+            g.setColour (kCard);
+            g.fillEllipse (x - 9.0f, y - 9.0f, 18.0f, 18.0f);
+            g.setColour (kTextMuted);
+            g.drawEllipse (x - 8.4f, y - 8.4f, 16.8f, 16.8f, 1.2f);
+            g.setColour (kTextMuted);
+        }
+        g.setFont (uiFont (9.5f, true));
+        g.drawText (i == 0 ? "H" : juce::String (i), (int) x - 9, (int) y - 9, 18, 18,
+                    juce::Justification::centred, false);
     }
 }
 
 void VisualEq::resized()
 {
-    int y = (int) plotBounds().getBottom() + 19;
+    int y = (int) plotBounds().getBottom() + 18;
     bandSelector.setBounds (4, y, 132, 22);
     extraEnabled.setBounds (140, y, 88, 22);
     hint.setBounds (selected >= 5 ? 232 : 140, y, std::max (20, getWidth() - (selected >= 5 ? 236 : 144)), 22);
-    y += 22;
-    auto row = [&] (juce::Label& label, juce::Slider& slider)
+    y += 24;
+    if (getWidth() >= 460)
     {
-        label.setBounds (5, y, 85, 25);
-        slider.setBounds (90, y, std::max (20, getWidth()-96), 25);
+        frequencyLabel.setBounds (4, y, 74, 24);
+        frequency.setBounds (78, y, std::max (20, getWidth() - 84), 24);
         y += 26;
-    };
-    row (frequencyLabel, frequency); row (gainLabel, gain); row (widthLabel, width);
+        const int half = (getWidth() - 16) / 2;
+        gainLabel.setBounds (4, y, 48, 24);
+        gain.setBounds (52, y, std::max (20, half - 52), 24);
+        widthLabel.setBounds (half + 12, y, 68, 24);
+        width.setBounds (half + 80, y, std::max (20, getWidth() - half - 86), 24);
+    }
+    else
+    {
+        auto row = [&] (juce::Label& label, juce::Slider& slider)
+        {
+            label.setBounds (5, y, 85, 23);
+            slider.setBounds (90, y, std::max (20, getWidth() - 96), 23);
+            y += 24;
+        };
+        row (frequencyLabel, frequency);
+        row (gainLabel, gain);
+        row (widthLabel, width);
+    }
 }
 
 void VisualEq::mouseMove (const juce::MouseEvent& e)
@@ -2890,6 +4459,149 @@ void CompressorCurve::paint (juce::Graphics& g)
     }
 }
 
+DeEsserCurve::DeEsserCurve (TurdPolishAudioProcessor& processor) : proc (processor)
+{
+    setComponentID ("deesser-response-curve");
+    setTitle ("De-Esser dynamic attenuation curve");
+    setInterceptsMouseClicks (false, false);
+    refresh();
+    startTimerHz (20);
+}
+
+void DeEsserCurve::timerCallback()
+{
+    if (isShowing())
+        refresh();
+}
+
+void DeEsserCurve::refresh()
+{
+    const auto next = proc.getDisplayedChainParams();
+    const float nextGr = juce::jmax (0.0f, proc.getDeEssGrDb());
+    if (hasParams && next.deessEnabled == params.deessEnabled
+        && std::abs (next.deessFreq - params.deessFreq) < 1.0f
+        && std::abs (next.deessThresholdDb - params.deessThresholdDb) < 0.05f
+        && std::abs (next.deessRatio - params.deessRatio) < 0.05f
+        && std::abs (next.deessMaxReductionDb - params.deessMaxReductionDb) < 0.05f
+        && std::abs (nextGr - liveGrDb) < 0.05f)
+        return;
+    params = next;
+    liveGrDb = nextGr;
+    hasParams = true;
+    repaint();
+}
+
+void DeEsserCurve::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (kInset);
+    g.fillRoundedRectangle (b, 8.0f);
+    g.setColour (kCardBorder);
+    g.drawRoundedRectangle (b, 8.0f, 1.0f);
+
+    g.setFont (uiFont (9.5f, true));
+    g.setColour (kTextSoft);
+    g.drawText ("DE-ESSER RESPONSE", 10, 2, 170, 15, juce::Justification::centredLeft, false);
+    g.setFont (numFont (9.5f, true));
+    g.setColour (liveGrDb > 0.1f ? kAccent : kTextDim);
+    g.drawText ("Live GR  " + juce::String (liveGrDb, 1) + " dB", getWidth() - 132, 2, 122, 15,
+                juce::Justification::centredRight, false);
+
+    const auto plot = juce::Rectangle<float> (b.getX() + 42.0f, b.getY() + 20.0f,
+                                              b.getWidth() - 54.0f, 48.0f);
+    if (plot.getWidth() < 20.0f || plot.getHeight() < 16.0f) return;
+
+    const std::array<float, 6> frequencies { 2000, 4000, 6000, 8000, 10000, 12000 };
+    const float logMin = std::log (frequencies.front()), logMax = std::log (frequencies.back());
+    for (const float frequency : frequencies)
+    {
+        const float x = plot.getX() + plot.getWidth() * (std::log (frequency) - logMin) / (logMax - logMin);
+        g.setColour (kCardBorder.withAlpha (0.45f));
+        g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
+        g.setFont (numFont (8.5f, false));
+        g.setColour (kTextDim);
+        g.drawText (juce::String ((int) (frequency / 1000.0f)), (int) x - 12, 72, 24, 14,
+                    juce::Justification::centred, false);
+    }
+    const float zeroY = plot.getY();
+    for (const float db : { 0.0f, -3.0f, -6.0f, -9.0f, -12.0f })
+    {
+        const float y = plot.getY() + (-db / 12.0f) * plot.getHeight();
+        g.setColour (kCardBorder.withAlpha (db == 0.0f ? 0.72f : 0.45f));
+        g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
+        if (db == 0.0f || db == -6.0f || db == -12.0f)
+        {
+            g.setColour (kTextDim);
+            g.setFont (numFont (8.5f, false));
+            g.drawText (juce::String ((int) db), 4, (int) y - 6, 34, 12,
+                        juce::Justification::centredRight, false);
+        }
+    }
+    const float maxRange = juce::jlimit (1.0f, 12.0f, params.deessMaxReductionDb);
+    const float centerLog = std::log (juce::jlimit (2000.0f, 14000.0f, params.deessFreq));
+
+    auto dipForX = [&] (float x, float depthDb)
+    {
+        const float t = juce::jlimit (0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
+        const float fLog = logMin + t * (logMax - logMin);
+        const float dist = (fLog - centerLog) / 0.36f;
+        const float bell = std::exp (-0.5f * dist * dist);
+        const float shelfBoost = fLog > centerLog ? 0.25f * (1.0f - bell) : 0.0f;
+        const float db = -(depthDb * (bell + shelfBoost));
+        return juce::jlimit (plot.getY() + 1.0f, plot.getBottom() - 1.0f,
+                             zeroY + (-db / 12.0f) * (plot.getBottom() - zeroY - 1.0f));
+    };
+
+    const int steps = std::max (32, (int) plot.getWidth() / 2);
+    juce::Path maxCurve, activeCurve, activeFill;
+    // The active response follows measured gain reduction so the graph stays
+    // truthful while idle and during no-input states.
+    const float previewDip = params.deessEnabled
+        ? juce::jlimit (0.0f, maxRange, liveGrDb)
+        : 0.0f;
+
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float x = plot.getX() + plot.getWidth() * (float) i / (float) steps;
+        const float yMax = dipForX (x, params.deessEnabled ? maxRange : 0.0f);
+        const float yAct = dipForX (x, previewDip);
+        if (i == 0)
+        {
+            maxCurve.startNewSubPath (x, yMax);
+            activeCurve.startNewSubPath (x, yAct);
+            activeFill.startNewSubPath (x, zeroY);
+            activeFill.lineTo (x, yAct);
+        }
+        else
+        {
+            maxCurve.lineTo (x, yMax);
+            activeCurve.lineTo (x, yAct);
+            activeFill.lineTo (x, yAct);
+        }
+    }
+    activeFill.lineTo (plot.getRight(), zeroY);
+    activeFill.closeSubPath();
+
+    if (params.deessEnabled)
+    {
+        g.setColour (kAccent.withAlpha (0.14f));
+        g.fillPath (activeFill);
+        g.setColour (kAccent.withAlpha (0.38f));
+        g.strokePath (maxCurve, juce::PathStrokeType (1.1f));
+        g.setColour (kAccent);
+        g.strokePath (activeCurve, juce::PathStrokeType (2.0f));
+    }
+    else
+    {
+        g.setColour (kTextMuted.withAlpha (0.6f));
+        g.strokePath (activeCurve, juce::PathStrokeType (1.4f));
+    }
+
+    g.setFont (numFont (8.5f, false));
+    g.setColour (kTextDim);
+    g.drawText ("kHz", getWidth() - 30, 72, 25, 14, juce::Justification::centredRight, false);
+}
+
 ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& groupName,
                           const juce::String& desc)
     : group (groupName), description (desc)
@@ -2930,6 +4642,11 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
     {
         compressorCurve = std::make_unique<CompressorCurve> (proc);
         addAndMakeVisible (*compressorCurve);
+    }
+    if (group == "De-Esser")
+    {
+        deEsserCurve = std::make_unique<DeEsserCurve> (proc);
+        addAndMakeVisible (*deEsserCurve);
     }
     auto& apvts = proc.getAPVTS();
     for (const auto& pi : getParamTable())
@@ -2973,9 +4690,9 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         s.setSliderStyle (group == "Reverb" ? juce::Slider::LinearHorizontal
                                            : juce::Slider::RotaryHorizontalVerticalDrag);
         s.setColour (juce::Slider::trackColourId, kAccent);
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 28);
-        s.setRotaryParameters (juce::MathConstants<float>::pi * 1.22f,
-                               juce::MathConstants<float>::pi * 2.78f, true);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 24);
+        s.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f,
+                               juce::MathConstants<float>::pi * 2.75f, true);
         s.setColour (juce::Slider::rotarySliderFillColourId, kAccent);
         s.setColour (juce::Slider::rotarySliderOutlineColourId, kTrack);
         s.setColour (juce::Slider::thumbColourId, kText);
@@ -3007,53 +4724,83 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
 void ModulePanel::resized()
 {
     if (hasEnable)
-        enableButton.setBounds (getWidth() - 18 - 104, 34, 104, 26);
+        enableButton.setBounds (getWidth() - 18 - 104, 24, 104, 26);
     if (singingEnableAttach != nullptr)
-        singingEnableButton.setBounds (getWidth() - 18 - 230, 34, 116, 26);
+        singingEnableButton.setBounds (getWidth() - 18 - 230, 24, 116, 26);
 
     if (visualEq)
     {
-        visualEq->setBounds (12, 72, getWidth()-24, getHeight()-82);
+        visualEq->setBounds (12, 58, getWidth() - 24, getHeight() - 66);
         return;
     }
     const int n = (int) controls.size();
     if (n == 0) return;
     const int rows = (n + cols - 1) / cols;
 
-    auto area = getLocalBounds().withTrimmedTop (124).withTrimmedBottom (28).reduced (10, 0);
+    const int controlTop = group == "Pitch Correction" ? 118
+        : (group == "De-Esser" ? 74 : 94);
+    const int bottomTrim = group == "De-Esser" ? 8 : 24;
+    auto area = getLocalBounds().withTrimmedTop (controlTop).withTrimmedBottom (bottomTrim).reduced (10, 0);
     if (compressorCurve)
     {
         compressorCurve->setBounds (area.removeFromTop (CompressorCurve::height).reduced (8, 0));
-        area.removeFromTop (12);
+        area.removeFromTop (10);
     }
-    const float cellW = std::min (area.getWidth() / (float) cols, 215.0f);
+    juce::Rectangle<int> deEssBounds;
+    if (deEsserCurve)
+    {
+        deEssBounds = area.removeFromTop (DeEsserCurve::height);
+        area.removeFromTop (8);
+    }
+    const float cellW = std::min (area.getWidth() / (float) cols, 108.0f);
     const float gridW = cellW * (float) cols;
     const float left = area.getX() + (area.getWidth() - gridW) * 0.5f;
-    const float cellH = std::min (area.getHeight() / (float) rows, 150.0f);
-    const float labelH = 16.0f;
+    const float cellH = std::min (area.getHeight() / (float) rows, 176.0f);
+    const float labelH = 15.0f;
+    const float gridTop = (float) area.getY();
+
+    if (deEsserCurve)
+    {
+        deEsserCurve->setBounds (deEssBounds.withSizeKeepingCentre (DeEsserCurve::width,
+                                                                     DeEsserCurve::height));
+    }
 
     for (int i = 0; i < n; ++i)
     {
         const int col = i % cols, row = i / cols;
         const float x = left + (float) col * cellW;
-        const float y = area.getY() + (float) row * cellH;
+        const float y = gridTop + (float) row * cellH;
         auto& c = *controls[(size_t) i];
 
-        const int tbH = (int) juce::jlimit (22.0f, 28.0f, cellH * 0.22f + 6.0f);
-        const float knobH = juce::jlimit (28.0f, 58.0f, cellH - labelH - 8.0f - (float) tbH);
-        const float blockH = labelH + 2.0f + knobH + 2.0f + (float) tbH;
+        const int tbH = 24;
+        const float knobH = 64.0f;
+        const float labelGap = 5.0f;
+        const float valueGap = 4.0f;
+        const float blockH = knobH + labelGap + labelH + valueGap + (float) tbH;
         const float top = y + std::max (0.0f, (cellH - blockH) * 0.5f);
 
-        c.label.setBounds (juce::Rectangle<float> (x + 2.0f, top, cellW - 4.0f, labelH).toNearestInt());
         if (c.choice)
         {
+            c.label.setBounds (juce::Rectangle<float> (x + 2.0f, top, cellW - 4.0f, labelH).toNearestInt());
             c.choice->setBounds (juce::Rectangle<float> (x + 6.0f, top + labelH + 10, cellW - 12, 32).toNearestInt());
             continue;
         }
-        const int tbW = (int) juce::jmin (96.0f, cellW - 16.0f);
+        const int tbW = 72;
+        if (c.slider.getSliderStyle() != juce::Slider::RotaryHorizontalVerticalDrag)
+        {
+            c.label.setBounds (juce::Rectangle<float> (x + 2.0f, top, cellW - 4.0f, labelH).toNearestInt());
+            c.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, tbW, tbH);
+            c.slider.setBounds (juce::Rectangle<float> (x + 4.0f, top + labelH, cellW - 8.0f,
+                                                        knobH + 4.0f + (float) tbH).toNearestInt());
+            continue;
+        }
+        const int sliderY = juce::roundToInt (top);
         c.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, tbW, tbH);
-        c.slider.setBounds (juce::Rectangle<float> (x + 4.0f, top + labelH, cellW - 8.0f,
-                                                    knobH + 4.0f + (float) tbH).toNearestInt());
+        c.slider.setBounds (juce::roundToInt (x + 4.0f), sliderY,
+                            juce::roundToInt (cellW - 8.0f), 112);
+        c.label.setBounds (juce::roundToInt (x + 2.0f), sliderY + 69,
+                           juce::roundToInt (cellW - 4.0f), 15);
+        c.label.toFront (false);
     }
 }
 
@@ -3062,49 +4809,86 @@ void ModulePanel::paint (juce::Graphics& g)
     CardComponent::paint (g);
     const int w = getWidth();
 
-    g.setFont (capsFont (10.0f));
+    g.setFont (groupFont());
     g.setColour (kTextDim);
-    g.drawText ("PROCESSOR", 18, 15, 200, 14, juce::Justification::centredLeft, false);
+    g.drawText ("PROCESSOR: " + group.toUpperCase(), 18, 10, w - 150, 14, juce::Justification::centredLeft, false);
 
-    g.setFont (uiFont (24.0f, true));
+    g.setFont (uiSemiBold (16.5f));
     g.setColour (kText);
-    g.drawText (group, 18, 31, w - 150, 32, juce::Justification::centredLeft, false);
+    g.drawText (group, 18, 25, w - 150, 26, juce::Justification::centredLeft, false);
+
+    if (group == "Pitch Correction")
+    {
+        const auto latency = juce::Rectangle<float> (18.0f, 88.0f, 112.0f, 20.0f);
+        g.setColour (kAmberBg);
+        g.fillRoundedRectangle (latency, 5.0f);
+        g.setColour (kAmberBorder);
+        g.drawRoundedRectangle (latency.reduced (0.5f), 5.0f, 1.0f);
+        g.setColour (kAmber);
+        g.setFont (numFont (9.5f, true));
+        g.drawText ("+40 ms latency", latency.toNearestInt(), juce::Justification::centred, false);
+    }
 
     if (visualEq) return;
-    g.setFont (uiFont (12.5f, false));
+    g.setFont (uiFont (11.5f, false));
     g.setColour (kTextDim);
-    g.drawFittedText (description, 18, 72, w - 36, 36, juce::Justification::topLeft, 2);
+    const bool compactDeEsserHeader = group == "De-Esser";
+    g.drawFittedText (description, 18, compactDeEsserHeader ? 51 : 53, w - 36, compactDeEsserHeader ? 16 : 32,
+                      juce::Justification::topLeft, 2);
 
     g.setColour (kCardBorder);
-    g.fillRect (18, 112, w - 36, 1);
+    g.fillRect (18, group == "Pitch Correction" ? 113 : (compactDeEsserHeader ? 70 : 88), w - 36, 1);
 
-    g.setFont (uiFont (10.5f, false));
-    g.setColour (kTextMuted);
-    g.drawText ("Drag a dial vertically, use arrow keys, or type a value.",
-                18, getHeight() - 24, w - 36, 16, juce::Justification::centredLeft, false);
+    if (group != "De-Esser")
+    {
+        g.setFont (uiFont (10.0f, false));
+        g.setColour (kTextMuted);
+        g.drawText ("Drag a dial vertically, use arrow keys, or type a value.",
+                    18, getHeight() - 20, w - 36, 15, juce::Justification::centredLeft, false);
+    }
 }
 
 //==============================================================================
 void FooterBar::setTexts (const juce::String& leftText, const juce::String& rightText,
-                          juce::Colour rightCol)
+                          juce::Colour rightCol, bool takesCleared)
 {
-    if (leftText == left && rightText == right && rightCol == rightColour)
+    if (leftText == left && rightText == right && rightCol == rightColour
+        && takesCleared == calibrationTakesCleared)
         return;
     left = leftText;
     right = rightText;
     rightColour = rightCol;
+    calibrationTakesCleared = takesCleared;
     repaint();
 }
 
 void FooterBar::paint (juce::Graphics& g)
 {
+    const int rightWidth = juce::jmin (440, juce::jmax (260, getWidth() / 2));
+    const int availableLeft = juce::jmax (0, getWidth() - rightWidth - 36);
+    const int warningWidth = calibrationTakesCleared ? 84 : 0;
+    const int leftWidth = juce::jmax (0, availableLeft - (calibrationTakesCleared ? warningWidth + 8 : 0));
     g.setFont (uiFont (11.5f, false));
     g.setColour (kTextDim);
-    g.drawText (left, 14, 0, getWidth() - 28, getHeight(), juce::Justification::centredLeft, false);
+    g.drawFittedText (left, 14, 0, leftWidth, getHeight(),
+                      juce::Justification::centredLeft, 1, 0.9f);
+    if (calibrationTakesCleared)
+    {
+        const auto chip = juce::Rectangle<int> (14 + leftWidth + 8,
+            (getHeight() - 18) / 2, warningWidth, 18);
+        g.setColour (kAmberBg);
+        g.fillRoundedRectangle (chip.toFloat(), 6.0f);
+        g.setColour (kAmberBorder);
+        g.drawRoundedRectangle (chip.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (kAmber);
+        g.setFont (uiFont (10.0f, true));
+        g.drawText ("Takes cleared", chip, juce::Justification::centred, false);
+    }
 
     g.setFont (uiFont (11.5f, true));
     g.setColour (rightColour);
-    g.drawText (right, getWidth() - 14 - 440, 0, 440, getHeight(), juce::Justification::centredRight, false);
+    g.drawFittedText (right, getWidth() - 14 - rightWidth, 0, rightWidth, getHeight(),
+                      juce::Justification::centredRight, 1, 0.9f);
 }
 
 //==============================================================================
@@ -3130,7 +4914,7 @@ CalibrationModal::CalibrationModal (TurdPolishAudioProcessor& p)
         b.border = borderCol;
         b.textColour = textCol;
         b.onTextColour = textCol;
-        b.radius = 8.0f;
+        b.radius = 6.0f;
         b.fontSize = 13.0f;
         b.bold = true;
         b.onClick = std::move (cb);
@@ -3139,22 +4923,36 @@ CalibrationModal::CalibrationModal (TurdPolishAudioProcessor& p)
 
     setupBtn (readyButton, "Ready", kAccent, kDark, juce::Colour (0),
               [this] { if (onReady) onReady(); });
-    readyButton.fontSize = 20.0f;
+    readyButton.fontSize = 12.0f;
     setupBtn (skipButton, "Skip", kControl, kTextSoft, kCardBorder,
               [this] { if (onSkip) onSkip(); });
-    skipButton.fontSize = 19.0f;
+    skipButton.fontSize = 12.0f;
     setupBtn (stopButton, "Stop & Use", kAmber, kDark, juce::Colour (0),
               [this] { if (onStop) onStop(); });
-    stopButton.fontSize = 20.0f;
+    stopButton.fontSize = 12.0f;
     setupBtn (cancelButton, "Cancel", juce::Colour (0), kTextDim, juce::Colour (0),
               [this] { if (onCancel) onCancel(); });
     cancelButton.bold = false;
-    cancelButton.fontSize = 19.0f;
+    cancelButton.fontSize = 12.0f;
 
     setupBtn (closeButton, juce::String::fromUTF8 ("\xC3\x97"), juce::Colour (0), kTextDim, juce::Colour (0),
               [this] { if (onCancel) onCancel(); });
+    closeButton.setComponentID ("calibration-close");
     closeButton.setTitle ("Close calibration");
     closeButton.glyph = ConsoleButton::Glyph::close;
+
+    auto setupTakeButton = [&] (ConsoleButton& button, const juce::String& text, int action, bool primary)
+    {
+        setupBtn (button, text, primary ? kAccent : kControl,
+                  primary ? kDark : kTextSoft, primary ? kAmberBorder : kCardBorder,
+                  [this, action] { if (onTakeAction) onTakeAction (action); });
+        button.fontSize = 10.5f;
+        button.radius = 6.0f;
+    };
+    setupTakeButton (retakeNoiseButton, "Retake Noise", AnalyzerCard::retakeNoise, false);
+    setupTakeButton (retakeSpeechButton, "Retake Speech", AnalyzerCard::retakeSpeech, false);
+    setupTakeButton (captureLoudButton, "Capture Loud", AnalyzerCard::captureLoud, false);
+    setupTakeButton (skipLoudButton, "Skip Loud / Analyze", AnalyzerCard::skipLoud, true);
 
     setVisible (false);
     setInterceptsMouseClicks (true, true);
@@ -3200,10 +4998,56 @@ void CalibrationModal::setState (Mode newMode,
                                ? "Skip the optional loud take and analyze now."
                                : (skipAllowed ? "Keep your existing take and continue."
                                               : "Required for your first calibration."));
-    stopButton.setButtonText (take == CalibrationTake::speech ? "Done" : "Stop & Use");
+    stopButton.setButtonText ("Done (Finish Take)");
     stopButton.setVisible (mode == Mode::recording);
     cancelButton.setVisible (mode == Mode::prep || mode == Mode::countdown || mode == Mode::recording);
-    closeButton.setVisible (mode != Mode::analyzing);
+    cancelButton.setEnabled (mode != Mode::recording || take != CalibrationTake::speech);
+    cancelButton.setButtonText (mode == Mode::recording ? "Stop & Use" : "Cancel");
+    cancelButton.onClick = [this]
+    {
+        if (mode == Mode::recording)
+        {
+            if (onStop) onStop();
+        }
+        else if (onCancel) onCancel();
+    };
+    if (mode == Mode::recording)
+    {
+        skipButton.setButtonText ("Skip Take");
+        skipButton.setTooltip (skipAllowed ? "Keep your previous take and continue."
+                                           : "Record this required take before continuing.");
+        cancelButton.fill = kControl;
+        cancelButton.onFill = kControl.brighter (0.08f);
+        cancelButton.border = kCardBorder;
+        cancelButton.textColour = cancelButton.isEnabled() ? kTextSoft : kTextMuted;
+        cancelButton.onTextColour = kText;
+        cancelButton.radius = 6.0f;
+        cancelButton.bold = true;
+        cancelButton.fontSize = 11.0f;
+    }
+    else
+    {
+        cancelButton.fill = juce::Colours::transparentBlack;
+        cancelButton.onFill = juce::Colours::transparentBlack;
+        cancelButton.border = juce::Colours::transparentBlack;
+        cancelButton.textColour = kTextDim;
+        cancelButton.onTextColour = kText;
+        cancelButton.bold = false;
+        cancelButton.fontSize = 12.0f;
+    }
+    skipButton.setVisible (mode == Mode::prep || mode == Mode::countdown || mode == Mode::recording);
+    closeButton.setVisible (mode != Mode::hidden && mode != Mode::analyzing);
+    for (auto* button : { &retakeNoiseButton, &retakeSpeechButton, &captureLoudButton, &skipLoudButton })
+    {
+        button->setVisible (mode == Mode::takeManagement || mode == Mode::recording);
+        button->setEnabled (mode == Mode::takeManagement);
+    }
+    if (mode == Mode::takeManagement || mode == Mode::recording)
+    {
+        captureLoudButton.setButtonText (proc.hasCalibrationTake (CalibrationTake::loud) ? "Retake Loud" : "Capture Loud");
+        skipLoudButton.setButtonText (proc.hasCalibrationTake (CalibrationTake::loud)
+            ? "Analyze With Loud" : "Skip Loud / Analyze");
+    }
 
     if (modeChanged || takeChanged || wasHidden)
         resized();
@@ -3212,40 +5056,69 @@ void CalibrationModal::setState (Mode newMode,
 
 void CalibrationModal::resized()
 {
-    const int maxW = std::max (420, getWidth() - 32);
-    const int cardW = std::min (780, maxW);
-    const bool speechLayout = (take == CalibrationTake::speech && mode != Mode::analyzing);
+    const int maxW = std::max (420, getWidth() - 48);
+    const int cardW = std::min (740, maxW);
     const int maxH = std::max (360, getHeight() - 32);
     const int targetH = mode == Mode::analyzing ? 410
-                      : speechLayout ? (mode == Mode::prep ? 740 : 700)
-                      : (mode == Mode::prep ? 590 : 540);
+        : (mode == Mode::takeManagement ? 446 : (mode == Mode::recording ? 584 : 536));
     const int cardH = std::min (targetH, maxH);
     cardBounds = juce::Rectangle<int> ((getWidth() - cardW) / 2,
-                                       (getHeight() - cardH) / 2,
+                                       (getHeight() - cardH) / 2 + 11,
                                        cardW, cardH);
 
-    closeButton.setBounds (cardBounds.getRight() - 52, cardBounds.getY() + 14, 40, 40);
+    closeButton.setBounds (cardBounds.getRight() - 44, cardBounds.getY() + 14, 30, 30);
 
-    const int btnH = 50;
-    const int btnY = cardBounds.getBottom() - 26 - btnH;
-    cancelButton.setBounds (cardBounds.getX() + 28, btnY, 120, btnH);
+    const int footerH = 28;
+    const int primaryBtnH = 36;
+    const int takeBtnH = 24;
+    const int takeBtnY = cardBounds.getBottom() - footerH - 30 - takeBtnH;
+    const int primaryBtnY = mode == Mode::recording ? takeBtnY - 78
+        : cardBounds.getBottom() - footerH - 14 - primaryBtnH;
 
-    int right = cardBounds.getRight() - 28;
-    if (mode == Mode::prep)
+    if (mode == Mode::takeManagement)
     {
-        readyButton.setBounds (right - 164, btnY, 164, btnH);
-        right -= 164 + 14;
-        const int skipW = skipAllowed && take != CalibrationTake::loud ? 190 : 140;
-        skipButton.setBounds (right - skipW, btnY, skipW, btnH);
+        const int actionGap = 8;
+        const int actionW = (cardBounds.getWidth() - 48 - actionGap * 3) / 4;
+        int actionX = cardBounds.getX() + 24;
+        for (auto* button : { &retakeNoiseButton, &retakeSpeechButton, &captureLoudButton, &skipLoudButton })
+        {
+            button->setBounds (actionX, takeBtnY, actionW, takeBtnH);
+            actionX += actionW + actionGap;
+        }
+    }
+    else if (mode == Mode::prep)
+    {
+        cancelButton.setBounds (cardBounds.getX() + 24, primaryBtnY, 96, primaryBtnH);
+        const int skipW = skipAllowed && take != CalibrationTake::loud ? 132 : 96;
+        const int readyW = 152;
+        const int totalW = readyW + 10 + skipW;
+        const int startX = cardBounds.getCentreX() - totalW / 2;
+        readyButton.setBounds (startX, primaryBtnY, readyW, primaryBtnH);
+        skipButton.setBounds (startX + readyW + 10, primaryBtnY, skipW, primaryBtnH);
     }
     else if (mode == Mode::countdown)
     {
-        const int skipW = skipAllowed && take != CalibrationTake::loud ? 190 : 140;
-        skipButton.setBounds (right - skipW, btnY, skipW, btnH);
+        cancelButton.setBounds (cardBounds.getX() + 24, primaryBtnY, 96, primaryBtnH);
+        const int skipW = skipAllowed && take != CalibrationTake::loud ? 132 : 96;
+        skipButton.setBounds (cardBounds.getCentreX() - skipW / 2, primaryBtnY, skipW, primaryBtnH);
     }
     else if (mode == Mode::recording)
     {
-        stopButton.setBounds (right - 186, btnY, 186, btnH);
+        const int actionGap = 8;
+        const int stopW = 136, doneW = 168, skipW = 96;
+        const int totalW = stopW + doneW + skipW + actionGap * 2;
+        const int actionX = cardBounds.getCentreX() - totalW / 2;
+        cancelButton.setBounds (actionX, primaryBtnY, stopW, primaryBtnH);
+        stopButton.setBounds (actionX + stopW + actionGap, primaryBtnY, doneW, primaryBtnH);
+        skipButton.setBounds (actionX + stopW + actionGap + doneW + actionGap, primaryBtnY, skipW, primaryBtnH);
+        const int takeGap = 8;
+        const int takeW = (cardBounds.getWidth() - 48 - takeGap * 3) / 4;
+        int takeX = cardBounds.getX() + 24;
+        for (auto* button : { &retakeNoiseButton, &retakeSpeechButton, &captureLoudButton, &skipLoudButton })
+        {
+            button->setBounds (takeX, takeBtnY, takeW, takeBtnH);
+            takeX += takeW + takeGap;
+        }
     }
 }
 
@@ -3255,25 +5128,18 @@ void CalibrationModal::paint (juce::Graphics& g)
         return;
 
     // Dim backdrop blocking interaction with the controls behind the wizard.
-    g.fillAll (juce::Colour (0xCC050A0E));
+    g.fillAll (juce::Colour (0xC70B0C0F));
 
     const auto card = cardBounds.toFloat();
-    // Subtle soft shadow.
-    for (int i = 4; i >= 1; --i)
-    {
-        g.setColour (juce::Colour (0x18000000));
-        g.fillRoundedRectangle (card.expanded ((float) i * 4.0f, (float) i * 4.5f).translated (0.0f, (float) i * 2.0f),
-                                18.0f + (float) i * 2.0f);
-    }
     g.setColour (kCard);
-    g.fillRoundedRectangle (card, 16.0f);
+    g.fillRoundedRectangle (card, 12.0f);
     g.setColour (kCardBorder);
-    g.drawRoundedRectangle (card.reduced (0.5f), 16.0f, 1.0f);
+    g.drawRoundedRectangle (card.reduced (0.5f), 12.0f, 1.0f);
 
-    const int padX = 34;
+    const int padX = 24;
     const int x = cardBounds.getX() + padX;
     const int w = cardBounds.getWidth() - padX * 2;
-    int y = cardBounds.getY() + 28;
+    int y = cardBounds.getY() + 20;
 
     if (mode == Mode::analyzing)
     {
@@ -3307,7 +5173,7 @@ void CalibrationModal::paint (juce::Graphics& g)
         g.drawFittedText ("Making your microphone sound dreamy...", x, cardBounds.getY() + 178, w, 78,
                           juce::Justification::centred, 2);
 
-        g.setFont (uiFont (20.0f, false));
+        g.setFont (uiFont (12.0f, false));
         g.setColour (kTextDim);
         const juce::String sub = recalibrate
             ? "Re-fitting your chain from stored takes and re-applying Reference Match..."
@@ -3328,244 +5194,382 @@ void CalibrationModal::paint (juce::Graphics& g)
         return;
     }
 
-    // ---- Step indicator dots (1 · 2 · 3) ----
-    const int stepIndex = (int) take;
+    // Header badge + eyebrow + heading.
+    const int activeStep = mode == Mode::takeManagement ? 2 : (int) take;
+    const juce::String stepName = mode == Mode::takeManagement ? "Review Calibration Takes"
+        : take == CalibrationTake::noise ? "Record Room Noise"
+        : take == CalibrationTake::speech ? "Record Normal Speech" : "Record Loud Take";
     {
-        const float dotR = 6.0f;
-        const float startX = (float) x;
-        const float dotY = (float) y + 12.0f;
-        for (int i = 0; i < 3; ++i)
-        {
-            const bool done = i < stepIndex;
-            const bool active = i == stepIndex;
-            g.setColour (active ? (take == CalibrationTake::speech ? kAmber : kAccent)
-                                : (done ? kAccentDeep : kTrack));
-            const float segW = active ? 32.0f : 16.0f;
-            const float sx = startX + (float) i * 26.0f + (i > stepIndex ? 16.0f : 0.0f);
-            g.fillRoundedRectangle (sx, dotY - dotR * 0.5f, segW, dotR, dotR * 0.5f);
-        }
-
-        const bool important = (take == CalibrationTake::speech);
-        const juce::String stepLabel =
-            take == CalibrationTake::noise  ? "STEP 1 OF 3" + kDot + "ROOM NOISE"
-          : take == CalibrationTake::speech ? "STEP 2 OF 3" + kDot + "NORMAL SPEECH" + kDot + "IMPORTANT"
-                                            : "STEP 3 OF 3" + kDot + "LOUD TAKE" + kDot + "OPTIONAL";
-        g.setFont (makeFont ("Segoe UI", 18.0f, true, 0.04f));
-        g.setColour (important ? kAmber : kAccent);
-        g.drawText (stepLabel, x + 106, y, w - 150, 24, juce::Justification::centredLeft, false);
+        const auto badge = juce::Rectangle<float> ((float) x, (float) y + 2.0f, 34.0f, 34.0f);
+        g.setColour (kAmberBg);
+        g.fillRoundedRectangle (badge, 8.0f);
+        g.setColour (kAmberBorder);
+        g.drawRoundedRectangle (badge.reduced (0.5f), 8.0f, 1.0f);
+        const float mx = badge.getCentreX(), my = badge.getCentreY();
+        g.setColour (kAccent);
+        g.drawRoundedRectangle (mx - 3.6f, my - 7.0f, 7.2f, 10.5f, 3.4f, 1.5f);
+        g.drawLine (mx - 6.0f, my + 0.5f, mx - 6.0f, my + 2.5f, 1.3f);
+        g.drawLine (mx + 6.0f, my + 0.5f, mx + 6.0f, my + 2.5f, 1.3f);
+        g.drawLine (mx - 6.0f, my + 2.5f, mx + 6.0f, my + 2.5f, 1.3f);
+        g.drawLine (mx, my + 2.5f, mx, my + 6.5f, 1.3f);
+        g.drawLine (mx - 3.5f, my + 6.5f, mx + 3.5f, my + 6.5f, 1.3f);
     }
-    y += 42;
+    g.setFont (groupFont());
+    g.setColour (kAmber);
+    g.drawText ("GUIDED CALIBRATION" + kDot + "STEP " + juce::String (activeStep + 1) + " OF 3",
+                x + 44, y + 1, w - 92, 13, juce::Justification::centredLeft, false);
+    g.setFont (uiSemiBold (19.0f));
+    g.setColour (kText);
+    g.drawText (stepName, x + 44, y + 14, w - 92, 26, juce::Justification::centredLeft, false);
+    y += 52;
 
-    // ---- Helper for the Step 2 script card ----
-    auto drawScriptCard = [&] (int topY, int height)
+    // 3-tab stepper with status suffixes.
+    const juce::String tabBase[] { "1. Room Noise", "2. Normal Speech", "3. Loud Take" };
+    constexpr int tabGap = 8, tabH = 30;
+    const int tabW = (w - tabGap * 2) / 3;
+    int tabX = x;
+    for (int i = 0; i < 3; ++i)
     {
-        const auto box = juce::Rectangle<float> ((float) x, (float) topY, (float) w, (float) height);
-        g.setColour (kInset);
-        g.fillRoundedRectangle (box, 12.0f);
-        g.setColour (kInsetBorder);
-        g.drawRoundedRectangle (box.reduced (0.5f), 12.0f, 1.0f);
-        g.setColour (kAccent);
-        g.fillRoundedRectangle (box.getX(), box.getY() + 12.0f, 4.0f, box.getHeight() - 24.0f, 2.0f);
+        const auto tab = juce::Rectangle<float> ((float) tabX, (float) y, (float) tabW, (float) tabH);
+        const bool passed = (mode == Mode::takeManagement && i < 2)
+                         || (mode != Mode::takeManagement && i < activeStep);
+        const bool active = i == activeStep;
+        g.setColour (active ? kAmberBg : passed ? juce::Colour (0x294E9F72) : kControl);
+        g.fillRoundedRectangle (tab, 6.0f);
+        g.setColour (active ? kAccent : passed ? kStatusOk.withAlpha (0.55f) : kCardBorder);
+        g.drawRoundedRectangle (tab.reduced (0.5f), 6.0f, 1.0f);
+        g.setFont (uiFont (10.0f, active || passed));
+        g.setColour (active ? kAmber : passed ? kStatusOk : kTextDim);
+        const juce::String tabText = passed
+            ? juce::String::fromUTF8 ("\xE2\x9C\x93 ") + tabBase[i] + " (Passed)"
+            : active ? tabBase[i] + " (Active)"
+                     : tabBase[i] + (i == 2 ? " (Optional)" : "");
+        g.drawFittedText (tabText, tab.toNearestInt().reduced (6, 0), juce::Justification::centred, 1);
+        tabX += tabW + tabGap;
+    }
+    y += tabH + 16;
 
-        g.setFont (makeFont ("Segoe UI", 16.0f, true, 0.04f));
-        g.setColour (kAccent);
-        g.drawText ("READ ALOUD (K, P, B, T, D, S, SH)", x + 22, topY + 14, w - 38, 22,
-                    juce::Justification::centredLeft, false);
-        g.setFont (uiFont (24.0f, false));
-        g.setColour (kText);
-        g.drawFittedText (kSpeechScript, x + 22, topY + 42, w - 40, height - 56,
-                          juce::Justification::topLeft, 8);
+    // Instruction line.
+    const juce::String instruction = mode == Mode::takeManagement
+        ? "Noise and speech takes are stored in RAM. Retake any single take, or capture the optional loud take and analyze."
+        : take == CalibrationTake::noise
+            ? "Stay quiet with the microphone at its normal position and gain. Keyboard and mouse clicks are fine."
+        : take == CalibrationTake::speech
+            ? "Read the prompt below at your normal speaking volume and distance (15-30 cm from the mic):"
+            : "Same mic distance as Step 2. Shout, cheer, or laugh" + kDash + "used only to fit compressor & limiter:";
+    g.setFont (uiFont (11.5f, false));
+    g.setColour (kTextSoft);
+    g.drawFittedText (instruction, x, y, w, 24, juce::Justification::centredLeft, 2);
+    y += 28;
+
+    const auto fmtClock = [] (double sec)
+    {
+        const int s = juce::jmax (0, (int) std::floor (sec));
+        return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
     };
 
-    if (mode == Mode::prep)
+    // Footer telemetry strip (always at bottom of card).
+    const int footerH = 28;
+    const auto footerRect = juce::Rectangle<int> (cardBounds.getX(), cardBounds.getBottom() - footerH,
+                                                  cardBounds.getWidth(), footerH);
+    g.setColour (juce::Colour::fromRGB (0x15, 0x18, 0x1e));
+    g.fillRect (footerRect.withTrimmedTop (1));
+    g.setColour (kCardBorder);
+    g.drawHorizontalLine (footerRect.getY(), (float) footerRect.getX(), (float) footerRect.getRight());
     {
-        const juce::String headline =
-            take == CalibrationTake::noise  ? "Get ready to clickity-clack"
-          : take == CalibrationTake::speech ? "Talk in your regular voice"
-                                            : "Show us some excitement!";
-        const juce::String body =
-            take == CalibrationTake::noise
-                ? "Get ready to clickity-clack your keyboard and mouse" + kDash
-                  + "we need to understand your noise floor so clicks don't trigger your mic. Stay quiet while we listen."
-          : take == CalibrationTake::speech
-                ? "Sit as you normally would and read the script at your own pace. Click Done when you finish. The recording stops automatically after " + juce::String (targetSecs) + " seconds."
-                : "This is the part where you go all out! You just won a game, hit a million $ jackpot, or inherited 3 bubble gums. Show us excitement!";
-
-        g.setFont (uiFont (34.0f, true));
-        g.setColour (kText);
-        g.drawText (headline, x, y, w, 46, juce::Justification::centredLeft, false);
-        y += 56;
-
-        g.setFont (uiFont (21.0f, false));
+        const auto result = proc.getLatestResult();
+        const bool hasMeasured = result != nullptr && result->valid && result->hasMeasuredLevels;
+        const float liveDb = proc.getInputLevelDb();
+        const bool silent = proc.isInputSilent();
+        const bool nearClip = liveDb >= -1.0f;
+        const juce::String noiseTxt = hasMeasured ? juce::String (result->noiseFloorDb, 1) + " dBFS" : "Pending";
+        const juce::String peakTxt = hasMeasured ? juce::String (result->speechLevelDb, 1) + " dBFS"
+            : (! silent ? juce::String (liveDb, 1) + " dBFS" : juce::String::fromUTF8 ("\xE2\x80\x94"));
+        const juce::String snrTxt = hasMeasured ? juce::String (result->snrDb, 1) + " dB" : "Pending";
+        const juce::String statusTxt = nearClip ? "Near clipping" + kDash + "check gain"
+            : silent ? "Waiting for microphone signal"
+                     : "Stable signal, no clipping detected";
+        const auto statusCol = nearClip ? kStatusWarn : silent ? kAmber : kStatusOk;
+        g.setFont (numFont (9.0f, false));
         g.setColour (kTextSoft);
-        const int bodyH = take == CalibrationTake::speech ? 128 : 132;
-        g.drawFittedText (body, x, y, w, bodyH, juce::Justification::topLeft, 5);
-        y += bodyH + 18;
-
-        if (take == CalibrationTake::speech)
-        {
-            drawScriptCard (y, 266);
-            y += 284;
-        }
-        else
-        {
-            const auto tipBox = juce::Rectangle<float> ((float) x, (float) y, (float) w, 108.0f);
-            g.setColour (kInset);
-            g.fillRoundedRectangle (tipBox, 12.0f);
-            g.setColour (kInsetBorder);
-            g.drawRoundedRectangle (tipBox.reduced (0.5f), 12.0f, 1.0f);
-            const juce::String tip = take == CalibrationTake::noise
-                ? "Records " + juce::String (targetSecs) + " seconds" + kDot
-                  + "Keep the mic where it normally sits and the same gain as speech. No talking!"
-                : "Records " + juce::String (targetSecs) + " seconds" + kDot
-                  + "Same mic distance as Step 2. Shout, cheer, or laugh" + kDash + "used only for compressor & limiter.";
-            g.setFont (uiFont (20.0f, false));
-            g.setColour (kTextDim);
-            g.drawFittedText (tip, x + 22, y + 14, w - 44, 80, juce::Justification::centredLeft, 3);
-            y += 126;
-        }
-
-        if (error.isNotEmpty())
-        {
-            const auto errBox = juce::Rectangle<float> ((float) x, (float) y, (float) w, 74.0f);
-            g.setColour (kAmberBg);
-            g.fillRoundedRectangle (errBox, 10.0f);
-            g.setColour (kAmberBorder);
-            g.drawRoundedRectangle (errBox.reduced (0.5f), 10.0f, 1.0f);
-            g.setFont (uiFont (18.5f, true));
-            g.setColour (kAmber);
-            g.drawFittedText (error, x + 18, y + 8, w - 36, 58, juce::Justification::centredLeft, 3);
-        }
-        else
-        {
-            g.setFont (uiFont (18.5f, false));
-            g.setColour (kTextMuted);
-            const juce::String hint = (take != CalibrationTake::loud && ! skipAllowed)
-                ? "Press Ready for a 3-second countdown before recording starts."
-                : "Press Ready for a 3-second countdown, or Skip to move on.";
-            g.drawFittedText (hint, x, y + 4, w, 48, juce::Justification::centredLeft, 2);
-        }
-        return;
+        const auto telemetry = "Measured Noise: " + noiseTxt + kDot + "Speech: " + peakTxt
+                             + kDot + "Calibration SNR: " + snrTxt;
+        g.drawFittedText (telemetry, footerRect.reduced (20, 0).withTrimmedRight (220),
+                          juce::Justification::centredLeft, 1);
+        const float dotX = (float) footerRect.getRight() - 216.0f;
+        g.setColour (statusCol);
+        g.fillEllipse (dotX, (float) footerRect.getCentreY() - 3.5f, 7.0f, 7.0f);
+        g.setFont (uiFont (9.5f, false));
+        g.drawFittedText ("Status: " + statusTxt,
+                          footerRect.withLeft ((int) dotX + 12).withTrimmedRight (16),
+                          juce::Justification::centredLeft, 1);
     }
 
-    if (mode == Mode::countdown)
+    const int takeRowButtonY = cardBounds.getBottom() - footerH - 30 - 24;
+    const int primaryActionY = takeRowButtonY - 78;
+    const int bodyBottom = mode == Mode::recording ? primaryActionY - 10
+        : cardBounds.getBottom() - footerH - 58;
+
+    if (mode == Mode::recording || mode == Mode::takeManagement)
     {
-        const juce::String sub =
-            take == CalibrationTake::noise  ? "Hands on keyboard & mouse" + kDash + "stay quiet..."
-          : take == CalibrationTake::speech ? "Get ready to read the script in your normal voice..."
-                                            : "Deep breath" + kDash + "get ready to cheer!";
-        g.setFont (uiFont (24.0f, true));
-        g.setColour (kTextSoft);
-        g.drawFittedText (sub, x, y, w, 42, juce::Justification::centred, 2);
-        y += 52;
-
-        if (take == CalibrationTake::speech)
-        {
-            drawScriptCard (y, 260);
-            y += 280;
-        }
-
-        const float cx = card.getCentreX();
-        const float r = take == CalibrationTake::speech ? 70.0f : 86.0f;
-        const float cy = (float) y + r + (take == CalibrationTake::speech ? 18.0f : 56.0f);
+        const auto row = juce::Rectangle<float> ((float) x, (float) takeRowButtonY - 26.0f,
+                                                 (float) w, 60.0f);
         g.setColour (kInset);
-        g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
-        g.setColour (kAccent);
-        g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, 4.0f);
-
-        g.setFont (makeFont ("Segoe UI", take == CalibrationTake::speech ? 72.0f : 90.0f, true));
-        g.setColour (kText);
-        g.drawText (juce::String (std::max (1, countdown)),
-                    (int) (cx - r), (int) (cy - r), (int) (r * 2.0f), (int) (r * 2.0f),
-                    juce::Justification::centred, false);
-
-        g.setFont (makeFont ("Segoe UI", 18.0f, true, 0.04f));
+        g.fillRoundedRectangle (row, 8.0f);
+        g.setColour (kInsetBorder);
+        g.drawRoundedRectangle (row.reduced (0.5f), 8.0f, 1.0f);
+        g.setFont (capsFont (8.0f));
         g.setColour (kTextDim);
-        g.drawText ("STARTING RECORDING", x, (int) (cy + r + 18.0f), w, 26,
-                    juce::Justification::centred, false);
+        g.drawText ("TAKE MANAGEMENT", (int) row.getX() + 12, (int) row.getY() + 4,
+                    150, 12, juce::Justification::centredLeft, false);
+        if (mode == Mode::recording)
+        {
+            g.setFont (uiFont (9.0f, false));
+            g.setColour (kTextMuted);
+            g.drawText ("Available after this take", (int) row.getRight() - 190,
+                        (int) row.getY() + 4, 178, 12, juce::Justification::centredRight, false);
+        }
+    }
+
+    if (mode == Mode::takeManagement)
+    {
+        const auto summaryBox = juce::Rectangle<float> ((float) x, (float) y + 8.0f, (float) w, 128.0f);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (summaryBox, 8.0f);
+        g.setColour (kInsetBorder);
+        g.drawRoundedRectangle (summaryBox.reduced (0.5f), 8.0f, 1.0f);
+
+        const int cellGap = 10;
+        const int cellW = (w - 32 - cellGap * 2) / 3;
+        const struct TakeItem { const char* title; CalibrationTake id; bool optional; } items[3] = {
+            { "ROOM NOISE", CalibrationTake::noise, false },
+            { "NORMAL SPEECH", CalibrationTake::speech, false },
+            { "LOUD TAKE", CalibrationTake::loud, true }
+        };
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool present = proc.hasCalibrationTake (items[i].id);
+            const auto cell = juce::Rectangle<float> ((float) (x + 16 + i * (cellW + cellGap)),
+                                                      (float) y + 24.0f, (float) cellW, 66.0f);
+            g.setColour (present ? juce::Colour (0x1A4E9F72) : kControl);
+            g.fillRoundedRectangle (cell, 6.0f);
+            g.setColour (present ? kStatusOk.withAlpha (0.5f) : kCardBorder);
+            g.drawRoundedRectangle (cell.reduced (0.5f), 6.0f, 1.0f);
+            g.setFont (capsFont (8.0f));
+            g.setColour (kTextDim);
+            g.drawText (items[i].title, cell.toNearestInt().reduced (10, 8).withHeight (12),
+                        juce::Justification::centredLeft, false);
+            g.setFont (numFont (13.0f, true));
+            g.setColour (present ? kStatusOk : kTextSoft);
+            const auto dur = present ? juce::String (proc.getCalibrationTakeSeconds (items[i].id), 1) + " s stored"
+                                     : (items[i].optional ? "Optional" : "Missing");
+            g.drawText (dur, cell.toNearestInt().reduced (10, 26).withHeight (24),
+                        juce::Justification::centredLeft, false);
+        }
+        g.setFont (uiFont (10.0f, false));
+        g.setColour (kTextDim);
+        g.drawText ("Take audio stays in RAM and is cleared by Reset, state load, or sample-rate change.",
+                    x + 16, y + 102, w - 32, 22, juce::Justification::centredLeft, false);
         return;
     }
 
-    if (mode == Mode::recording)
+    // Prompt box (kept visible across prep, countdown, and recording for cohesive layout).
+    const int promptH = take == CalibrationTake::speech ? 86 : 66;
+    const auto promptBox = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) promptH);
+    g.setColour (kInset);
+    g.fillRoundedRectangle (promptBox, 8.0f);
+    g.setColour (mode == Mode::recording || mode == Mode::countdown ? kAmberBorder : kInsetBorder);
+    g.drawRoundedRectangle (promptBox.reduced (0.5f), 8.0f, 1.0f);
+
+    // Inline timer + status badge inside prompt box top-right.
     {
-        // Recording pill badge + timer.
-        const float elapsed = juce::jlimit (0.0f, 1.0f, progress) * (float) targetSecs;
-        const juce::String tag = juce::String ("RECORDING") + kDot
-            + (take == CalibrationTake::noise ? "NOISE"
-               : take == CalibrationTake::speech ? "SPEECH" : "LOUD");
-        const auto pillFont = makeFont ("Segoe UI", 16.5f, true, 0.04f);
-        const float pillW = textW (pillFont, tag) + 46.0f;
-        const auto pill = juce::Rectangle<float> ((float) x, (float) y, pillW, 36.0f);
-        g.setColour (kAmberBg);
-        g.fillRoundedRectangle (pill, 8.0f);
-        g.setColour (kAmberBorder);
-        g.drawRoundedRectangle (pill, 8.0f, 1.0f);
-        g.setColour (kAmber);
-        g.fillEllipse (pill.getX() + 13.0f, pill.getCentreY() - 5.0f, 10.0f, 10.0f);
-        g.setFont (pillFont);
-        g.drawText (tag, (int) pill.getX() + 30, (int) pill.getY(), (int) pillW, (int) pill.getHeight(),
-                    juce::Justification::centredLeft, false);
+        const float elapsed = mode == Mode::recording ? juce::jlimit (0.0f, 1.0f, progress) * (float) targetSecs : 0.0f;
+        const juce::String badgeText = mode == Mode::recording ? "RECORDING"
+            : mode == Mode::countdown ? "STARTING IN " + juce::String (std::max (1, countdown))
+                                      : "READY";
+        const auto badgeCol = mode == Mode::recording ? kAmber : mode == Mode::countdown ? kAccentLight : kTextDim;
+        const float bw = textW (capsFont (8.0f), badgeText) + 22.0f;
+        const auto pill = juce::Rectangle<float> (promptBox.getRight() - bw - 10.0f, promptBox.getY() + 8.0f, bw, 18.0f);
+        g.setColour (mode == Mode::prep ? kControl : kAmberBg);
+        g.fillRoundedRectangle (pill, 4.0f);
+        g.setColour (mode == Mode::prep ? kCardBorder : kAmberBorder);
+        g.drawRoundedRectangle (pill.reduced (0.5f), 4.0f, 1.0f);
+        if (mode == Mode::recording)
+        {
+            g.setColour (kAmber);
+            g.fillEllipse (pill.getX() + 6.0f, pill.getCentreY() - 2.5f, 5.0f, 5.0f);
+        }
+        g.setFont (capsFont (8.0f));
+        g.setColour (badgeCol);
+        g.drawText (badgeText, pill.toNearestInt().withTrimmedLeft (mode == Mode::recording ? 14 : 4),
+                    juce::Justification::centred, false);
 
-        g.setFont (numFont (22.0f, true));
+        const auto timerTxt = fmtClock (elapsed) + " / " + juce::String (targetSecs) + "s limit";
+        g.setFont (numFont (9.0f, false));
         g.setColour (kTextSoft);
-        const auto timerText = take == CalibrationTake::speech ? juce::String (elapsed, 1) + " s"
-            : juce::String (elapsed, 1) + " / " + juce::String (targetSecs) + " s";
-        g.drawText (timerText,
-                    (int) (pill.getRight() + 16.0f), y, 220, 36,
-                    juce::Justification::centredLeft, false);
-        y += 52;
+        g.drawText (timerTxt, (int) (pill.getX() - 120.0f), (int) pill.getY(), 112, 18,
+                    juce::Justification::centredRight, false);
+    }
 
-        if (take == CalibrationTake::speech)
-        {
-            drawScriptCard (y, 260);
-            y += 280;
-        }
-        else
-        {
-            const juce::String prompt = take == CalibrationTake::noise
-                ? "Clickity-clack your keyboard and mouse" + kDash + "no talking!"
-                : "Go all out! Shout, cheer, or laugh!";
-            g.setFont (uiFont (24.0f, true));
-            g.setColour (kText);
-            g.drawFittedText (prompt, x, y, w, 46, juce::Justification::centredLeft, 2);
-            y += 58;
-        }
+    if (take == CalibrationTake::speech)
+    {
+        g.setFont (uiFont (13.0f, false));
+        g.setColour (kText);
+        g.drawFittedText (kSpeechScript, x + 16, y + 28, w - 32, promptH - 36,
+                          juce::Justification::topLeft, 4);
+    }
+    else
+    {
+        const juce::String msg = take == CalibrationTake::noise
+            ? "Clickity-clack your keyboard and mouse" + kDash + "no talking! Records " + juce::String (targetSecs) + " seconds."
+            : "Go all out! Shout, cheer, or laugh at the same distance" + kDash + "records " + juce::String (targetSecs) + " seconds.";
+        g.setFont (uiFont (12.0f, false));
+        g.setColour (kText);
+        g.drawFittedText (msg, x + 16, y + 28, w - 32, promptH - 34, juce::Justification::centredLeft, 2);
+    }
+    y += promptH + 10;
 
-        // Live waveform box.
-        const int waveH = std::max (110, cardBounds.getBottom() - 102 - y);
-        const auto wf = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) waveH);
-        g.setColour (kInset);
-        g.fillRoundedRectangle (wf, 12.0f);
-        g.setColour (kInsetBorder);
-        g.drawRoundedRectangle (wf.reduced (0.5f), 12.0f, 1.0f);
+    // Live waveform well with translucent amber envelope fill.
+    const int meterAreaH = 44;
+    const int preferredWaveH = take == CalibrationTake::speech ? 104 : 120;
+    const int waveH = juce::jlimit (88, preferredWaveH,
+        bodyBottom - y - meterAreaH - (error.isNotEmpty() ? 32 : 8));
+    const auto wf = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) waveH);
+    g.setColour (kInset);
+    g.fillRoundedRectangle (wf, 8.0f);
+    g.setColour (kInsetBorder);
+    g.drawRoundedRectangle (wf.reduced (0.5f), 8.0f, 1.0f);
 
-        const auto inner = wf.reduced (12.0f, 14.0f);
-        const float centreY = inner.getCentreY();
-        const float ampH = inner.getHeight() * 0.44f;
-        const int buckets = std::max (40, (int) inner.getWidth() / 3);
+    {
+        juce::Graphics::ScopedSaveState clipSave (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (wf.reduced (1.0f), 8.0f);
+        g.reduceClipRegion (clip);
+
+        const float centreY = wf.getCentreY();
+        const float ampH = wf.getHeight() * 0.42f;
+        g.setColour (kCardBorder.withAlpha (0.45f));
+        for (int vi = 1; vi < 8; ++vi)
+            g.drawVerticalLine ((int) (wf.getX() + wf.getWidth() * (float) vi / 8.0f), wf.getY(), wf.getBottom());
+        g.drawHorizontalLine ((int) (wf.getY() + wf.getHeight() * 0.25f), wf.getX(), wf.getRight());
+        g.drawHorizontalLine ((int) (wf.getY() + wf.getHeight() * 0.75f), wf.getX(), wf.getRight());
+        g.setColour (kAccent.withAlpha (0.45f));
+        g.drawHorizontalLine ((int) centreY, wf.getX(), wf.getRight());
+
+        const int buckets = std::max (60, (int) wf.getWidth() / 3);
         const auto live = proc.getLiveWaveformMinMax (buckets);
-
-        g.setColour (kInsetBorder);
-        g.drawHorizontalLine ((int) centreY, inner.getX(), inner.getRight());
-        g.setColour (kAccent);
+        juce::Path envFill;
+        bool hasEnv = false;
         for (int b = 0; b < buckets && (size_t) (b * 2 + 1) < live.size(); ++b)
         {
-            const float bx = inner.getX() + ((float) b + 0.5f) * inner.getWidth() / (float) buckets;
+            const float bx = wf.getX() + ((float) b + 0.5f) * wf.getWidth() / (float) buckets;
+            const float mx = live[(size_t) (b * 2 + 1)];
+            if (mx > 1.0e-4f)
+            {
+                if (! hasEnv) { envFill.startNewSubPath (bx, centreY); hasEnv = true; }
+                envFill.lineTo (bx, centreY - mx * ampH);
+            }
+        }
+        if (hasEnv)
+        {
+            envFill.lineTo (wf.getRight(), centreY);
+            envFill.closeSubPath();
+            g.setColour (kAccent.withAlpha (0.14f));
+            g.fillPath (envFill);
+        }
+
+        g.setColour (mode == Mode::recording ? kAccent : kAccent.withAlpha (0.55f));
+        for (int b = 0; b < buckets && (size_t) (b * 2 + 1) < live.size(); ++b)
+        {
+            const float bx = wf.getX() + ((float) b + 0.5f) * wf.getWidth() / (float) buckets;
             const float mn = live[(size_t) (b * 2)];
             const float mx = live[(size_t) (b * 2 + 1)];
             if (mx > mn + 1.0e-5f)
-                g.drawLine (bx, centreY - mx * ampH, bx, centreY - mn * ampH, 2.2f);
+                g.drawLine (bx, centreY - mx * ampH, bx, centreY - mn * ampH, 2.0f);
         }
 
-        // Progress bar at bottom of waveform.
-        if (take == CalibrationTake::speech)
-            return;
-        const auto bar = juce::Rectangle<float> (wf.getX() + 12.0f, wf.getBottom() - 12.0f,
-                                                 wf.getWidth() - 24.0f, 6.0f);
-        g.setColour (kTrack);
-        g.fillRoundedRectangle (bar, 3.0f);
-        g.setColour (kAccent);
-        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress)), 3.0f);
+        if (mode == Mode::countdown)
+        {
+            const float r = 34.0f;
+            const float cx = wf.getCentreX(), cy = wf.getCentreY();
+            g.setColour (kCard.withAlpha (0.90f));
+            g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+            g.setColour (kAccent);
+            g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, 3.0f);
+            g.setFont (makeFont ("Segoe UI", 34.0f, true));
+            g.setColour (kText);
+            g.drawText (juce::String (std::max (1, countdown)),
+                        (int) (cx - r), (int) (cy - r), (int) (r * 2.0f), (int) (r * 2.0f),
+                        juce::Justification::centred, false);
+        }
+        g.setFont (uiFont (8.5f, false));
+        g.setColour (kTextDim);
+        g.drawText ("100 Hz high-pass baseline", (int) wf.getX() + 10, (int) wf.getBottom() - 16, 180, 14,
+                    juce::Justification::centredLeft, false);
+    }
+    y += waveH + 8;
+
+    // Speech / Room level meter bar with optimal green target band.
+    {
+        const float inputDb = proc.getInputLevelDb();
+        const bool silent = proc.isInputSilent();
+        const bool isNoise = take == CalibrationTake::noise;
+        const bool isClip = inputDb >= -1.0f;
+        const bool isOptimal = isNoise ? (inputDb <= -48.0f) : (inputDb >= -26.0f && inputDb <= -10.0f);
+        const juce::String lvlLabel = isNoise ? "Room floor: " : "Speech level: ";
+        const juce::String lvlState = isClip ? "Clipping!"
+            : silent ? (isNoise ? "Clean" : "No signal")
+            : isOptimal ? (isNoise ? "Clean" : "Optimal")
+            : isNoise ? "Slightly loud"
+                      : (inputDb < -26.0f ? "Quiet" : "Loud");
+        const auto lvlCol = isClip ? kStatusWarn : (isOptimal || (silent && isNoise)) ? kStatusOk : kAmber;
+
+        g.setFont (uiFont (10.5f, false));
+        g.setColour (kTextSoft);
+        g.drawText (lvlLabel, x, y, 86, 16, juce::Justification::centredLeft, false);
+        g.setFont (uiFont (10.5f, true));
+        g.setColour (lvlCol);
+        g.drawText (lvlState, x + (isNoise ? 70 : 78), y, 130, 16, juce::Justification::centredLeft, false);
+
+        g.setFont (numFont (10.5f, false));
+        g.setColour (isClip ? kStatusWarn : kAmber);
+        g.drawText (silent ? "< -90 dBFS" : juce::String (inputDb, 1) + " dBFS",
+                    x, y, w, 16, juce::Justification::centredRight, false);
+
+        const auto track = juce::Rectangle<float> ((float) x, (float) (y + 20), (float) w, 8.0f);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (track, 4.0f);
+        g.setColour (kCardBorder);
+        g.drawRoundedRectangle (track.reduced (0.5f), 4.0f, 1.0f);
+
+        // Optimal target zone highlight.
+        const float zMin = isNoise ? 0.0f : (-26.0f + 60.0f) / 60.0f;
+        const float zMax = isNoise ? (-48.0f + 60.0f) / 60.0f : (-10.0f + 60.0f) / 60.0f;
+        g.setColour (kStatusOk.withAlpha (0.55f));
+        g.fillRoundedRectangle (track.getX() + track.getWidth() * zMin, track.getY() + 1.0f,
+                                track.getWidth() * (zMax - zMin), track.getHeight() - 2.0f, 3.0f);
+
+        const float frac = silent ? 0.0f : juce::jlimit (0.0f, 1.0f, (inputDb + 60.0f) / 60.0f);
+        if (frac > 0.005f)
+        {
+            g.setColour (isClip ? kStatusWarn : kAccent);
+            g.fillRoundedRectangle (track.getX() + 1.0f, track.getY() + 1.0f,
+                                    juce::jmax (4.0f, (track.getWidth() - 2.0f) * frac),
+                                    track.getHeight() - 2.0f, 3.0f);
+        }
+        y += 34;
+    }
+
+    if (error.isNotEmpty())
+    {
+        const auto errBox = juce::Rectangle<float> ((float) x, (float) y, (float) w, 28.0f);
+        g.setColour (kAmberBg);
+        g.fillRoundedRectangle (errBox, 6.0f);
+        g.setColour (kAmberBorder);
+        g.drawRoundedRectangle (errBox.reduced (0.5f), 6.0f, 1.0f);
+        g.setFont (uiFont (10.0f, true));
+        g.setColour (kAmber);
+        g.drawFittedText (error, errBox.toNearestInt().reduced (10, 2), juce::Justification::centredLeft, 1);
     }
 }
 
@@ -3575,6 +5579,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
       processor (p),
       tooltips (this, 450),
       analyzer (p),
+      meters (p),
       sessionBar (p),
       chain (p),
       effectsChain (p, true),
@@ -3582,16 +5587,33 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
       calModal (p)
 {
     updateCheckTarget->editor = this;
+    calibrationTakesWerePresent = processor.hasCalibrationTake (CalibrationTake::noise)
+        || processor.hasCalibrationTake (CalibrationTake::speech)
+        || processor.hasCalibrationTake (CalibrationTake::loud);
+    micStatusLabel.setComponentID ("microphone-route-status");
+    micStatusLabel.setFont (makeFont ("Segoe UI", 10.0f, false));
+    micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
+    micStatusLabel.setColour (juce::Label::backgroundColourId, kControl);
+    micStatusLabel.setColour (juce::Label::outlineColourId, kCardBorder);
+    micStatusLabel.setBorderSize (juce::BorderSize<int> (1));
+    micStatusLabel.setJustificationType (juce::Justification::centredLeft);
+    micStatusLabel.setInterceptsMouseClicks (true, false);
+    micStatusLabel.setText (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? juce::String::fromUTF8 ("Routing: Mic \xE2\x86\x92 CABLE Output")
+        : juce::String::fromUTF8 ("Host input \xE2\x86\x92 Plugin output"), juce::dontSendNotification);
+    addAndMakeVisible (micStatusLabel);
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
         muteMicButton.setComponentID ("microphone-live-state");
         muteMicButton.setWantsKeyboardFocus (true);
         muteMicButton.fill = kInset;
         muteMicButton.border = kCardBorder;
-        muteMicButton.onFill = kAmberBg;
-        muteMicButton.onTextColour = kAmber;
-        muteMicButton.fontSize = 11.5f;
-        muteMicButton.glyph = ConsoleButton::Glyph::speaker;
+        muteMicButton.onFill = kAccent;
+        muteMicButton.onTextColour = kDark;
+        muteMicButton.fontSize = 9.0f;
+        muteMicButton.radius = 14.0f;
+        muteMicButton.glyph = ConsoleButton::Glyph::liveMuted;
+        muteMicButton.setClickingTogglesState (true);
         auto& param = *p.getAPVTS().getParameter (pid::monitorEnabled);
         muteMicAttachment = std::make_unique<juce::ParameterAttachment> (param, [this] (float)
         {
@@ -3599,40 +5621,39 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         }, nullptr);
         muteMicButton.onClick = [this]
         {
-            updateMicStatus();
-            if (micStatus.action.isNotEmpty() || micStatus.inputMuted)
+            const auto status = processor.getStandaloneMicStatus();
+            const bool wantsMuted = muteMicButton.getToggleState();
+            if (! wantsMuted && (status.action.isNotEmpty() || status.inputMuted))
                 processor.recoverStandaloneMic (muteMicButton);
-            else
-                muteMicAttachment->setValueAsCompleteGesture (muteMicButton.getToggleState() ? 1.0f : 0.0f);
+            else if (! status.action.isNotEmpty() && ! status.inputMuted && muteMicAttachment != nullptr)
+                muteMicAttachment->setValueAsCompleteGesture (wantsMuted ? 0.0f : 1.0f);
             updateMicStatus();
         };
-        consolePage.addAndMakeVisible (muteMicButton);
-        micStatusLabel.setComponentID ("microphone-route-status");
-        micStatusLabel.setFont (uiFont (12.0f));
-        micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
-        micStatusLabel.setInterceptsMouseClicks (true, false);
-        consolePage.addAndMakeVisible (micStatusLabel);
-
+        addAndMakeVisible (muteMicButton);
         micCheckButton.setComponentID ("microphone-connection-check");
-        micCheckButton.setButtonText ("Mic check");
-        micCheckButton.fill = kInset;
-        micCheckButton.border = kCardBorder;
+        micCheckButton.setButtonText ("Signal Check");
+        micCheckButton.glyph = ConsoleButton::Glyph::signal;
+        micCheckButton.fill = juce::Colours::transparentBlack;
+        micCheckButton.border = juce::Colours::transparentBlack;
         micCheckButton.textColour = kTextSoft;
-        micCheckButton.radius = 8.0f;
-        micCheckButton.fontSize = 11.5f;
+        micCheckButton.radius = 4.0f;
+        micCheckButton.fontSize = 9.0f;
         micCheckButton.setWantsKeyboardFocus (true);
         micCheckButton.setTooltip ("Check that TurdPolish receives your microphone and that other apps can use its virtual microphone.");
         micCheckButton.onClick = [this] { processor.showSignalCheck (micCheckButton); };
-        consolePage.addChildComponent (micCheckButton);
+        addChildComponent (micCheckButton);
         muteMicAttachment->sendInitialUpdate();
     }
 
     helpButton.setButtonText ("Help");
+    helpButton.setComponentID ("help");
     helpButton.fill = kCard;
-    helpButton.border = kCardBorder;
-    helpButton.textColour = kText;
-    helpButton.radius = 9.0f;
-    helpButton.fontSize = 13.0f;
+    helpButton.fill = juce::Colours::transparentBlack;
+    helpButton.border = juce::Colours::transparentBlack;
+    helpButton.textColour = kTextSoft;
+    helpButton.radius = 4.0f;
+    helpButton.fontSize = 9.0f;
+    helpButton.glyph = ConsoleButton::Glyph::info;
     helpButton.setTooltip ("Open the user guide on GitHub");
     const auto openGuide = []
     {
@@ -3665,34 +5686,76 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     };
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
         helpButton.setTooltip ("Open the user guide or check for updates.");
-    consolePage.addAndMakeVisible (helpButton);
+    addChildComponent (helpButton);
 
     presetButton.setButtonText ("Presets");
+    presetButton.setComponentID ("active-preset-status");
     presetButton.border = kCardBorder;
     presetButton.fontSize = 13.0f;
     presetButton.setTooltip ("Choose, save, import, or export presets");
     presetButton.onClick = [this] { showPresetMenu(); };
-    consolePage.addAndMakeVisible (presetButton);
+    addAndMakeVisible (presetButton);
+    presetModifiedBadge.setText ("Modified", juce::dontSendNotification);
+    presetModifiedBadge.setComponentID ("preset-modified-badge");
+    presetModifiedBadge.setFont (capsFont (8.5f));
+    presetModifiedBadge.setColour (juce::Label::textColourId, kAmber);
+    presetModifiedBadge.setColour (juce::Label::backgroundColourId, kAmberBg);
+    presetModifiedBadge.setColour (juce::Label::outlineColourId, kAmberBorder);
+    presetModifiedBadge.setBorderSize (juce::BorderSize<int> (1));
+    presetModifiedBadge.setJustificationType (juce::Justification::centred);
+    presetModifiedBadge.setInterceptsMouseClicks (false, false);
+    addChildComponent (presetModifiedBadge);
+    for (int slot = 0; slot < (int) pinnedPresetButtons.size(); ++slot)
+    {
+        auto& button = pinnedPresetButtons[(size_t) slot];
+        button.setComponentID ("preset-quick-slot-" + juce::String (slot + 1));
+        button.fill = kControl;
+        button.border = kCardBorder;
+        button.textColour = kTextSoft;
+        button.fontSize = 9.0f;
+        button.radius = 5.0f;
+        button.glyph = slot == 0 ? ConsoleButton::Glyph::slotOne : ConsoleButton::Glyph::slotTwo;
+        button.onClick = [this, slot] { applyPinnedPresetSlot (slot); };
+        addChildComponent (button);
+
+        auto& saveButton = pinnedPresetSaveButtons[(size_t) slot];
+        saveButton.setComponentID ("preset-quick-slot-save-" + juce::String (slot + 1));
+        saveButton.setTitle ("Save current settings to quick switch slot " + juce::String (slot + 1));
+        saveButton.setTooltip ("Save the current settings as a user preset and assign it to quick switch slot "
+                               + juce::String (slot + 1) + ".");
+        saveButton.setWantsKeyboardFocus (true);
+        saveButton.fill = juce::Colours::transparentBlack;
+        saveButton.border = juce::Colours::transparentBlack;
+        saveButton.textColour = kTextSoft;
+        saveButton.radius = 4.0f;
+        saveButton.fontSize = 9.0f;
+        saveButton.glyph = ConsoleButton::Glyph::save;
+        saveButton.onClick = [this, slot] { savePresetToLibrary (slot); };
+        addChildComponent (saveButton);
+    }
 
     resetButton.setButtonText ("Reset...");
     resetButton.setComponentID ("reset-sound-settings");
     resetButton.fill = kControl;
-    resetButton.border = kCardBorder;
-    resetButton.textColour = kText;
-    resetButton.radius = 9.0f;
-    resetButton.fontSize = 13.0f;
+    resetButton.fill = juce::Colours::transparentBlack;
+    resetButton.border = juce::Colours::transparentBlack;
+    resetButton.textColour = kTextSoft;
+    resetButton.radius = 4.0f;
+    resetButton.fontSize = 9.0f;
+    resetButton.glyph = ConsoleButton::Glyph::reset;
     resetButton.setTooltip ("Reset sound settings. Clears Reference Match and recorded calibration takes. Keeps the learned noise profile and mic mute. This also clears Undo history.");
     resetButton.onClick = [this] { confirmReset(); };
-    consolePage.addAndMakeVisible (resetButton);
+    addChildComponent (resetButton);
 
-    calibrateButton.radius = 9.0f;
+    calibrateButton.radius = 6.0f;
     calibrateButton.fontSize = 13.5f;
+    calibrateButton.glyph = ConsoleButton::Glyph::calibrate;
     calibrateButton.bold = true;
     calibrateButton.setComponentID ("primary-mic-setup");
     calibrateButton.setTooltip ("Follow a guided mic setup with room noise and normal speech. The louder sample is optional.");
     setCalibrateIdle();
     calibrateButton.onClick = [this] { startStopCalibration(); };
-    consolePage.addAndMakeVisible (calibrateButton);
+    addAndMakeVisible (calibrateButton);
 
     recalibrateButton.setButtonText ("Recalibrate");
     recalibrateButton.fill = kControl;
@@ -3700,13 +5763,15 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     recalibrateButton.border = kCardBorder;
     recalibrateButton.textColour = kText;
     recalibrateButton.onTextColour = kText;
-    recalibrateButton.radius = 9.0f;
+    recalibrateButton.radius = 6.0f;
     recalibrateButton.fontSize = 12.0f;
+    recalibrateButton.glyph = ConsoleButton::Glyph::reset;
     recalibrateButton.setTooltip ("Re-run calibration from the takes you already captured, without recording again. "
                                   "Re-applies Reference Match when a reference sample is loaded.");
     recalibrateButton.onClick = [this] { beginGuidedAnalysis (true); };
     recalibrateButton.setEnabled (false);
-    consolePage.addAndMakeVisible (recalibrateButton);
+    addAndMakeVisible (recalibrateButton);
+    recalibrateButton.setVisible (true);
 
     analyzer.onGuidedAction = [this] (int action) { handleGuidedAction (action); };
     analyzer.onClearReferenceMatch = [this]
@@ -3746,10 +5811,58 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consolePage.addAndMakeVisible (analyzer);
     consolePage.addAndMakeVisible (meters);
     consolePage.addAndMakeVisible (sessionBar);
+    sessionBar.attachHeaderControls (*this);
+    sessionBar.onReferenceSummaryClick = [this]
+    {
+        const bool open = ! analysisHeader.getToggleState();
+        setAnalysisExpanded (open);
+        if (open) revealPanel (analysisHeader, analyzer.getHeight() + 40);
+    };
     consolePage.addAndMakeVisible (analysisHeader);
+    analysisHeader.setComponentID ("reference-analysis-disclosure");
+    analysisHeader.setButtonText ("Live scope & calibration");
+    analysisHeader.setToggleState (false, juce::dontSendNotification);
     processingHeader.setComponentID ("sound-controls-disclosure");
     consolePage.addAndMakeVisible (processingHeader);
-    processingHeader.setToggleState (false, juce::dontSendNotification);
+    processingHeader.setToggleState (true, juce::dontSendNotification);
+    chainRailFrame.setComponentID ("signal-chain-frame");
+    consolePage.addAndMakeVisible (chainRailFrame);
+    chainRailTitle.setComponentID ("signal-chain-title");
+    chainRailTitle.setText ("PROCESSING CHAIN", juce::dontSendNotification);
+    chainRailTitle.setFont (sectionFont());
+    chainRailTitle.setColour (juce::Label::textColourId, kTextDim);
+    chainRailTitle.setInterceptsMouseClicks (false, false);
+    consolePage.addAndMakeVisible (chainRailTitle);
+    chainOrderButton.setComponentID ("signal-chain-order");
+    chainOrderButton.setButtonText ("ORDER");
+    chainOrderButton.setTooltip ("Review the signal order and reset a custom order.");
+    chainOrderButton.setWantsKeyboardFocus (true);
+    chainOrderButton.fill = kInset;
+    chainOrderButton.border = kCardBorder;
+    chainOrderButton.textColour = kTextSoft;
+    chainOrderButton.radius = 6.0f;
+    chainOrderButton.fontSize = 9.5f;
+    chainOrderButton.onClick = [this] { chain.openOrderMenu(); };
+    consolePage.addAndMakeVisible (chainOrderButton);
+    chainGlobalButton.setComponentID ("signal-chain-global");
+    chainGlobalButton.setButtonText ("Global");
+    chainGlobalButton.setTooltip ("Open global input, output, and monitoring controls.");
+    chainGlobalButton.fill = kInset;
+    chainGlobalButton.border = kCardBorder;
+    chainGlobalButton.radius = 6.0f;
+    chainGlobalButton.fontSize = 11.0f;
+    chainGlobalButton.onClick = [this] { selectModule (moduleCount); };
+    consolePage.addAndMakeVisible (chainGlobalButton);
+    chainResetButton.setComponentID ("signal-chain-reset-order");
+    chainResetButton.setButtonText ("Reset");
+    chainResetButton.setTooltip ("Restore the default processor order.");
+    chainResetButton.fill = kInset;
+    chainResetButton.border = kCardBorder;
+    chainResetButton.radius = 6.0f;
+    chainResetButton.fontSize = 10.5f;
+    chainResetButton.onClick = [this] { chain.resetOrder(); };
+    consolePage.addAndMakeVisible (chainResetButton);
+    chain.setComponentID ("signal-chain-rail");
     chainOverview.setComponentID ("chain-overview");
     consolePage.addAndMakeVisible (chainOverview);
     chainOverview.onSelect = [this] (int index)
@@ -3772,18 +5885,33 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     sessionBar.onQuickTest = [this] { startQuickVoiceTest(); };
     consoleViewport.setScrollBarsShown (true, false);
     consoleViewport.setScrollBarThickness (12);
+    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, kTextMuted.withAlpha (0.62f));
+    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kBg);
+    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::backgroundColourId, kBg);
+    consoleViewport.setComponentID ("console-viewport");
     consoleViewport.setSingleStepSizes (0, 36);
     consoleViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
-    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, kAccent);
-    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kTrack);
     consoleViewport.setViewedComponent (&consolePage, false);
     addAndMakeVisible (consoleViewport);
+    chainViewport.setComponentID ("signal-chain-viewport");
+    chainViewport.setScrollBarsShown (false, true);
+    chainViewport.setScrollBarThickness (5);
+    chainViewport.setSingleStepSizes (32, 0);
+    chainViewport.getHorizontalScrollBar().setColour (juce::ScrollBar::thumbColourId, kCardBorder.brighter (0.2f));
+    chainViewport.getHorizontalScrollBar().setColour (juce::ScrollBar::trackColourId, kInset);
+    chainViewport.getHorizontalScrollBar().setColour (juce::ScrollBar::backgroundColourId, kInset);
+    chainViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
+    chainViewport.setViewedComponent (&chain, false);
     meters.onReset = [this] { processor.resetLoudness(); };
-    consolePage.addAndMakeVisible (chain);
+    consolePage.addAndMakeVisible (chainViewport);
+    chainRailTitle.toFront (false);
+    chainOrderButton.toFront (false);
+    chainGlobalButton.toFront (false);
+    chainResetButton.toFront (false);
     chain.onSelect = [this] (int index) { selectModule (index); };
     consolePage.addChildComponent (effectsChain);
     effectsChain.onSelect = [this] (int index) { selectModule (index); };
-    consolePage.addAndMakeVisible (footer);
+    addAndMakeVisible (footer);
 
     for (auto* g : chainGroups)
     {
@@ -3796,26 +5924,55 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     updatePanelVisibility();
 
     presetStatus.setComponentID ("active-preset-status");
-    consolePage.addAndMakeVisible (presetStatus);
+    // The active preset and its Modified state live in the header pill.
 
     if (p.supportsStandalone())
     {
         shortcutsButton.setComponentID ("keyboard-shortcuts");
-        shortcutsButton.setButtonText ("Keyboard shortcuts");
+        shortcutsButton.setButtonText ("Shortcuts");
         shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing TurdPolish, and switching presets.");
         shortcutsButton.setWantsKeyboardFocus (true);
-        shortcutsButton.fill = kInset;
-        shortcutsButton.border = kCardBorder;
-        shortcutsButton.fontSize = 11.5f;
+        shortcutsButton.fill = juce::Colours::transparentBlack;
+        shortcutsButton.border = juce::Colours::transparentBlack;
+        shortcutsButton.textColour = kTextSoft;
+        shortcutsButton.radius = 4.0f;
+        shortcutsButton.fontSize = 9.0f;
+        shortcutsButton.glyph = ConsoleButton::Glyph::keyboard;
         shortcutsButton.onClick = [this] { processor.showShortcutMenu (shortcutsButton); };
-        consolePage.addAndMakeVisible (shortcutsButton);
+        addChildComponent (shortcutsButton);
     }
+
+    utilityButton.setButtonText ("More");
+    utilityButton.setComponentID ("console-utilities");
+    utilityButton.fill = kControl;
+    utilityButton.border = kCardBorder;
+    utilityButton.fontSize = 10.5f;
+    utilityButton.radius = 6.0f;
+    utilityButton.setTooltip ("Help, reset, and keyboard shortcuts");
+    utilityButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Help and updates");
+        menu.addItem (2, "Reset sound controls");
+        if (processor.supportsStandalone()) menu.addItem (3, "Keyboard shortcuts");
+        juce::Component::SafePointer<TurdPolishAudioProcessorEditor> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&utilityButton),
+            [safe] (int choice)
+            {
+                if (safe == nullptr) return;
+                if (choice == 1) safe->helpButton.triggerClick();
+                else if (choice == 2) safe->confirmReset();
+                else if (choice == 3) safe->processor.showShortcutMenu (safe->utilityButton);
+            });
+    };
+    addChildComponent (utilityButton);
     updatePresetView();
 
     calModal.onReady  = [this] { startStepCountdown(); };
     calModal.onSkip   = [this] { skipCurrentStep(); };
     calModal.onStop   = [this] { startStopCalibration(); };
     calModal.onCancel = [this] { cancelGuidedCalibration(); };
+    calModal.onTakeAction = [this] (int action) { handleGuidedAction (action); };
     addChildComponent (calModal);
     calModal.setAlwaysOnTop (true);
 
@@ -4157,7 +6314,7 @@ void TurdPolishAudioProcessorEditor::choosePreset (bool save)
     });
 }
 
-void TurdPolishAudioProcessorEditor::savePresetToLibrary()
+void TurdPolishAudioProcessorEditor::savePresetToLibrary (int pinSlot)
 {
     const auto defaultName = processor.getActivePresetName() == "Custom"
         ? juce::String ("My preset") : processor.getActivePresetName() + " Copy";
@@ -4168,7 +6325,7 @@ void TurdPolishAudioProcessorEditor::savePresetToLibrary()
     dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
-    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe, safeDialog] (int result)
+    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe, safeDialog, pinSlot] (int result)
     {
         if (safe == nullptr || safeDialog == nullptr || result != 1) return;
         auto name = safeDialog->getTextEditorContents ("presetName").trim();
@@ -4192,7 +6349,10 @@ void TurdPolishAudioProcessorEditor::savePresetToLibrary()
                 "Save user preset", "Could not save the user preset.");
             return;
         }
-        safe->processor.setActivePresetName (name, false, turdpolish::userPresetId (file));
+        const auto id = turdpolish::userPresetId (file);
+        safe->processor.setActivePresetName (name, false, id);
+        if (juce::isPositiveAndBelow (pinSlot, 2))
+            safe->processor.setPinnedPresetSlot (pinSlot, id);
         safe->commitHistory();
         safe->updatePresetView();
         safe->presetButton.setButtonText ("Saved");
@@ -4226,22 +6386,42 @@ void TurdPolishAudioProcessorEditor::showPresetMenu()
     constexpr int applyUserBase = 200;
     constexpr int deleteUserBase = 300;
     constexpr int saveCurrent = 1, importPreset = 2, exportPreset = 3, undo = 4, redo = 5;
-    juce::PopupMenu menu, available, remove;
+    juce::PopupMenu menu, available, remove, pinFirst, pinSecond;
+    struct PinChoice { int menuId, slot; juce::String id; };
+    std::vector<PinChoice> pinChoices;
+    int nextPinChoice = 400;
+    const auto pinnedSlots = processor.getPinnedPresetSlots();
+    auto addPinChoice = [&] (juce::PopupMenu& target, int slot, const juce::String& label, const juce::String& id)
+    {
+        const int menuId = nextPinChoice++;
+        target.addItem (menuId, label, true, pinnedSlots[(size_t) slot] == id);
+        pinChoices.push_back ({ menuId, slot, id });
+    };
     const auto currentId = processor.getActivePresetId();
     const auto& factories = factoryPresets();
     for (int i = 0; i < (int) factories.size(); ++i)
+    {
+        const auto id = turdpolish::factoryPresetId (i);
         available.addItem (applyFactoryBase + i, factories[(size_t) i].name, true,
-                           currentId == turdpolish::factoryPresetId (i));
+                           currentId == id);
+        addPinChoice (pinFirst, 0, factories[(size_t) i].name, id);
+        addPinChoice (pinSecond, 1, factories[(size_t) i].name, id);
+    }
     const auto userFiles = turdpolish::listUserPresetFiles();
     if (! userFiles.empty()) available.addSeparator();
     for (int i = 0; i < (int) userFiles.size(); ++i)
     {
         const auto label = userFiles[(size_t) i].getFileNameWithoutExtension();
+        const auto id = turdpolish::userPresetId (userFiles[(size_t) i]);
         available.addItem (applyUserBase + i, label, true,
-                           currentId == turdpolish::userPresetId (userFiles[(size_t) i]));
+                           currentId == id);
         remove.addItem (deleteUserBase + i, label);
+        addPinChoice (pinFirst, 0, label, id);
+        addPinChoice (pinSecond, 1, label, id);
     }
     menu.addSubMenu ("Available presets", available);
+    menu.addSubMenu ("Set quick switch slot 1", pinFirst);
+    menu.addSubMenu ("Set quick switch slot 2", pinSecond);
     menu.addItem (saveCurrent, "Save current as a new user preset...");
     menu.addItem (importPreset, "Import shared preset...");
     menu.addItem (exportPreset, "Export current preset for sharing...");
@@ -4251,7 +6431,7 @@ void TurdPolishAudioProcessorEditor::showPresetMenu()
     menu.addItem (redo, "Redo parameter changes", historyIndex + 1 < historyStates.size());
     auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
-        [safe, userFiles, applyFactoryBase, applyUserBase, deleteUserBase,
+        [safe, userFiles, pinChoices, applyFactoryBase, applyUserBase, deleteUserBase,
          saveCurrent, importPreset, exportPreset, undo, redo] (int choice)
         {
             if (safe == nullptr || choice == 0) return;
@@ -4259,6 +6439,14 @@ void TurdPolishAudioProcessorEditor::showPresetMenu()
             else if (choice == importPreset) safe->choosePreset (false);
             else if (choice == exportPreset) safe->choosePreset (true);
             else if (choice == undo || choice == redo) safe->moveHistory (choice == undo ? -1 : 1);
+            else if (choice >= 400)
+            {
+                const auto found = std::find_if (pinChoices.begin(), pinChoices.end(),
+                    [choice] (const auto& item) { return item.menuId == choice; });
+                if (found != pinChoices.end())
+                    safe->processor.setPinnedPresetSlot (found->slot, found->id);
+                safe->updatePresetView();
+            }
             else if (choice >= applyFactoryBase && choice < applyUserBase)
             {
                 if (safe->processor.applyFactoryPreset (choice - applyFactoryBase))
@@ -4298,17 +6486,35 @@ void TurdPolishAudioProcessorEditor::showPresetMenu()
 void TurdPolishAudioProcessorEditor::selectModule (int index)
 {
     selectedModule = juce::jlimit (0, (int) modules.size() - 1, index);
+    analyzer.setActiveModule (selectedModule);
+    meters.setActiveModule (selectedModule);
     chain.setSelected (selectedModule);
     effectsChain.setSelected (selectedModule);
     processingHeader.setToggleState (true, juce::dontSendNotification);
     updatePanelVisibility();
-    if (getWidth() > 0) resized();
+    if (getWidth() > 0)
+    {
+        resized();
+        if (juce::isPositiveAndBelow (selectedModule, (int) modules.size()))
+        {
+            const auto& panel = *modules[(size_t) selectedModule];
+            const int viewTop = consoleViewport.getViewPositionY();
+            const int viewBottom = viewTop + consoleViewport.getHeight();
+            const int overflow = panel.getBottom() - viewBottom;
+            if (overflow > 48)
+                consoleViewport.setViewPosition (0, juce::jlimit (0,
+                    juce::jmax (0, consolePage.getHeight() - consoleViewport.getHeight()),
+                    panel.getBottom() - consoleViewport.getHeight()));
+            else if (panel.getY() < viewTop)
+                consoleViewport.setViewPosition (0, panel.getY());
+        }
+    }
 }
 
 void TurdPolishAudioProcessorEditor::setCalibrateIdle()
 {
     calibrateButton.setEnabled (true);
-    calibrateButton.setButtonText ("Set up mic");
+    calibrateButton.setButtonText ("Calibrate");
     calibrateButton.fill = kAccent;
     calibrateButton.onFill = kAccent;
     calibrateButton.textColour = kDark;
@@ -4446,13 +6652,16 @@ void TurdPolishAudioProcessorEditor::skipCurrentStep()
         if (! processor.hasCalibrationTake (CalibrationTake::speech))
             enterStepPrep (CalibrationTake::speech);
         else
-            enterStepPrep (CalibrationTake::loud);
+            enterLoudChoice();
     }
     else if (calTake == CalibrationTake::speech)
     {
         if (! processor.hasCalibrationTake (CalibrationTake::speech))
             return;
-        enterStepPrep (CalibrationTake::loud);
+        if (processor.hasCalibrationTake (CalibrationTake::noise))
+            enterLoudChoice();
+        else
+            enterStepPrep (CalibrationTake::noise);
     }
     else
     {
@@ -4536,9 +6745,9 @@ void TurdPolishAudioProcessorEditor::updateCalibrationModal()
         case CalPhase::prep:      mode = CalibrationModal::Mode::prep; break;
         case CalPhase::countdown: mode = CalibrationModal::Mode::countdown; break;
         case CalPhase::recording: mode = CalibrationModal::Mode::recording; break;
+        case CalPhase::loudChoice: mode = CalibrationModal::Mode::takeManagement; break;
         case CalPhase::analyzing: mode = CalibrationModal::Mode::analyzing; break;
         case CalPhase::idle:
-        case CalPhase::loudChoice:
         default:                  mode = CalibrationModal::Mode::hidden; break;
     }
 
@@ -4561,8 +6770,6 @@ void TurdPolishAudioProcessorEditor::enterLoudChoice()
     analyzer.setGuided (p);
     setCalibrateLoudChoice();
     updateCalibrationModal();
-    setAnalysisExpanded (true);
-    revealPanel (analysisHeader, analyzer.getHeight());
 }
 
 void TurdPolishAudioProcessorEditor::handleGuidedAction (int action)
@@ -4666,6 +6873,7 @@ void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (result != nullptr && result->valid)
     {
+        sessionBar.markCalibrationSession();
         analyzer.setFailureText ({});
         analyzer.setResult (result);
         referenceStatus = reapply ? "Recalibrated. Reference Match was re-applied."
@@ -4680,11 +6888,16 @@ void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
                                      : juce::String ("analysis failed");
         analyzer.setFailureText ("Calibration failed: " + why);
     }
-    setAnalysisExpanded (true);
     if (result != nullptr && result->valid)
+    {
+        setAnalysisExpanded (false);
         consoleViewport.setViewPosition (0, 0);
+    }
     else
+    {
+        setAnalysisExpanded (true);
         revealPanel (analysisHeader, analyzer.getHeight());
+    }
     analyzer.refreshReference();
 }
 
@@ -4714,7 +6927,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     if (presetFlashUntil > 0 && now >= presetFlashUntil)
     {
         presetFlashUntil = 0;
-        presetButton.setButtonText ("Presets");
+        updatePresetView();
     }
 
     juce::String matchStatus;
@@ -4832,16 +7045,41 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     if (! calBusy) calibrateButton.setEnabled (! sourceBusy);
 
     updatePresetView();
+    juce::String calibrationSummary;
+    if (const auto result = processor.getLatestResult(); result != nullptr && result->valid && result->hasMeasuredLevels)
+    {
+        const auto* amount = processor.getAPVTS().getRawParameterValue (pid::referenceAmount);
+        const bool refActive = processor.hasReferenceMatch()
+            && processor.getAPVTS().getRawParameterValue (pid::referenceBypass)->load() < 0.5f;
+        calibrationSummary = "Noise " + juce::String (result->noiseFloorDb, 1) + " dBFS"
+            + kDot + "Speech " + juce::String (result->speechLevelDb, 1) + " dBFS"
+            + kDot + "SNR " + juce::String (result->snrDb, 1) + " dB"
+            + kDot + (processor.hasReferenceMatch()
+                ? "Reference Match " + juce::String (amount != nullptr ? amount->load() : 0.0f, 0)
+                    + "%" + (refActive ? " active" : " bypassed")
+                : juce::String ("Reference Match not set"));
+    }
+    else
+        calibrationSummary = processor.hasSavedCalibration() ? "Restored params only" + kDot + "New takes needed to recalibrate"
+                                                              : "Calibrate to measure noise floor and speech level";
+    analysisHeader.setCollapsedSummary (calibrationSummary);
     const bool hasTakes = processor.hasCalibrationTakesForAnalysis();
+    const bool anyTakes = processor.hasCalibrationTake (CalibrationTake::noise)
+        || processor.hasCalibrationTake (CalibrationTake::speech)
+        || processor.hasCalibrationTake (CalibrationTake::loud);
+    if (calibrationTakesWerePresent && ! anyTakes && calPhase == CalPhase::idle)
+        calibrationTakesInvalidated = true;
+    if (anyTakes)
+        calibrationTakesInvalidated = false;
+    calibrationTakesWerePresent = anyTakes;
     recalibrateButton.setEnabled (hasTakes && ! calBusy
                                   && ! referenceBusy && ! sourceBusy
                                   && (calPhase == CalPhase::idle || calPhase == CalPhase::loudChoice));
-    const bool showRecalibrate = hasTakes;
-    if (recalibrateButton.isVisible() != showRecalibrate)
-    {
-        recalibrateButton.setVisible (showRecalibrate);
-        resized();
-    }
+    recalibrateButton.setVisible (true);
+    recalibrateButton.setButtonText ("Recalibrate");
+    recalibrateButton.setTooltip (hasTakes
+        ? "Calibration takes are in memory for this session. Re-run analysis without recording again."
+        : "Calibration takes live in memory only. A state load, sample-rate change, or Reset clears them. Stored calibration parameters remain available, and new takes are needed to recalibrate.");
 
     // Session bar UI (session adoption/render happens on the message thread).
     sessionBar.refresh();
@@ -4923,14 +7161,14 @@ void TurdPolishAudioProcessorEditor::timerCallback()
                 if (! processor.hasCalibrationTake (CalibrationTake::speech))
                     enterStepPrep (CalibrationTake::speech);
                 else
-                    enterStepPrep (CalibrationTake::loud);
+                    enterLoudChoice();
             }
             else if (calTake == CalibrationTake::speech)
             {
                 if (! processor.hasCalibrationTake (CalibrationTake::noise))
                     enterStepPrep (CalibrationTake::noise);
                 else
-                    enterStepPrep (CalibrationTake::loud);
+                    enterLoudChoice();
             }
             else
             {
@@ -4989,6 +7227,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     const float gr = (liveBypassed || sessionPlaying) ? 0.0f
         : processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb();
     meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
+    meters.setActiveModule (selectedModule);
     meters.setInputGuidance (processor.isInputSilent() && ! sessionPlaying && ! micStatus.inputMuted,
                              processor.supportsStandalone());
     chain.refreshEnabledStates();
@@ -4996,8 +7235,14 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     effectsChain.refreshEnabledStates();
 
     // footer
-    const juce::String leftText = juce::String (processor.getCurrentSampleRate() / 1000.0, 1) + " kHz" + kDot
-                                  + (processor.getTotalNumOutputChannels() >= 2 ? "Stereo" : "Mono");
+    const double sampleRate = processor.getCurrentSampleRate();
+    const double latencyMs = sampleRate > 0.0
+        ? processor.getLatencySamples() * 1000.0 / sampleRate : 0.0;
+    const juce::String leftText = juce::String (sampleRate / 1000.0, 1) + " kHz" + kDot
+        + (processor.getTotalNumInputChannels() == 1 ? "Mono" : "Stereo") + " -> "
+        + (processor.getTotalNumOutputChannels() >= 2 ? "Stereo" : "Mono") + kDot
+        + juce::String (latencyMs, 1) + " ms" + kDot
+        + (hasTakes ? "Takes in RAM" : processor.hasSavedCalibration() ? "Restored params only" : "No calibration yet");
     juce::String rightText;
     juce::Colour rc = kAccent;
     if (referenceCaptureDeadline > 0.0)
@@ -5083,17 +7328,26 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         rightText = "Live processing active";
         rc = kAccent;
     }
-    footer.setTexts (leftText, rightText, rc);
+    footer.setTexts (leftText, rightText, rc, calibrationTakesInvalidated);
 }
 
 void TurdPolishAudioProcessorEditor::updateMicStatus()
 {
     const auto status = processor.getStandaloneMicStatus();
+    if (processor.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+    {
+        const auto hostRoute = juce::String::fromUTF8 ("Host input \xE2\x86\x92 Plugin output");
+        micStatusLabel.setText (hostRoute, juce::dontSendNotification);
+        micStatusLabel.setTitle ("Audio input and output devices are selected by the plugin host.");
+        micStatusLabel.setTooltip (micStatusLabel.getTitle());
+        return;
+    }
     const auto* output = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled);
     const bool muted = status.inputMuted || output->load() < 0.5f;
     const bool needsAction = status.action.isNotEmpty();
     const auto text = needsAction ? status.action : juce::String (muted ? "Muted" : "Live");
-    if (muteMicButton.getButtonText() == text && micStatus.message == status.message
+    if (muteMicButton.getToggleState() == (muted || needsAction) && muteMicButton.getButtonText() == text
+        && micStatus.message == status.message
         && micStatus.action == status.action && micStatus.inputMuted == status.inputMuted
         && micStatus.inputDevice == status.inputDevice && micStatus.outputDevice == status.outputDevice)
         return;
@@ -5102,28 +7356,73 @@ void TurdPolishAudioProcessorEditor::updateMicStatus()
     muteMicButton.setButtonText (text);
     muteMicButton.setTitle (needsAction ? text : juce::String (muted ? "Muted. Click to unmute." : "Live. Click to mute."));
     muteMicButton.setToggleState (muted || needsAction, juce::dontSendNotification);
-    muteMicButton.glyph = needsAction ? ConsoleButton::Glyph::none : ConsoleButton::Glyph::speaker;
+    muteMicButton.glyph = ConsoleButton::Glyph::liveMuted;
     const auto route = "Input: " + status.inputDevice + "  /  Output: " + status.outputDevice;
-    const bool showRoute = ! needsAction && status.inputDevice.isNotEmpty() && status.outputDevice.isNotEmpty();
+    const bool showRoute = status.inputDevice.isNotEmpty() && status.outputDevice.isNotEmpty();
     const auto detail = showRoute ? route + (status.message.isNotEmpty() ? "\n" + status.message : juce::String())
                                   : status.message;
     muteMicButton.setTooltip (needsAction ? status.message
         : juce::String (muted ? "Click to unmute the microphone." : "Click to mute the microphone.")
             + (detail.isNotEmpty() ? "\n" + detail : juce::String()));
-    const auto instruction = status.message.fromLastOccurrenceOf ("choose ", false, false);
-    const auto visibleStatus = showRoute && status.message.isNotEmpty()
-        ? (instruction.isNotEmpty() ? "Other apps: " + instruction : status.message)
-        : showRoute ? route : status.message;
+    juce::String routeName = status.outputDevice;
+    const bool compactRoute = getWidth() < 1000;
+    if (compactRoute && routeName.containsIgnoreCase ("CABLE Input"))
+        routeName = "CABLE Input";
+    else if (compactRoute && routeName.containsIgnoreCase ("CABLE Output"))
+        routeName = "CABLE Output";
+    else if (routeName.length() > (compactRoute ? 14 : 44))
+    {
+        const int keep = compactRoute ? 13 : 43;
+        routeName = routeName.substring (0, keep) + juce::String::fromUTF8 ("\xE2\x80\xA6");
+    }
+    const auto visibleStatus = showRoute
+        ? juce::String::fromUTF8 ("Routing: Mic \xE2\x86\x92 ") + routeName
+        : status.message;
     micStatusLabel.setText (visibleStatus, juce::dontSendNotification);
     micStatusLabel.setTitle (detail);
     micStatusLabel.setTooltip (detail);
+    micCheckButton.setTooltip ("Open Signal Check. " + detail);
     resized();
 }
 
 void TurdPolishAudioProcessorEditor::updatePresetView()
 {
     auto name = processor.getActivePresetName();
-    if (processor.isActivePresetModified()) name += kDot + "Modified";
+    const bool modified = processor.isActivePresetModified();
+    presetButton.setButtonText ("Preset: " + name);
+    presetButton.textRightInset = 16.0f;
+    presetButton.setTooltip ("Active preset: " + name + (modified ? kDot + "Modified" : juce::String())
+        + "\nOpen the unified factory and user preset pool. Save a modified factory preset as a user preset.");
+    presetModifiedBadge.setVisible (modified);
+    const auto pinned = processor.getPinnedPresetSlots();
+    for (int slot = 0; slot < (int) pinnedPresetButtons.size(); ++slot)
+    {
+        const auto& id = pinned[(size_t) slot];
+        juce::String presetName = "Preset unavailable";
+        if (id.startsWith ("factory:"))
+        {
+            const int index = id.substring (8).getIntValue();
+            if (juce::isPositiveAndBelow (index, (int) factoryPresets().size()))
+                presetName = factoryPresets()[(size_t) index].name;
+        }
+        else if (id.startsWith ("user:"))
+        {
+            const juce::File file (id.substring (5));
+            if (file.existsAsFile()) presetName = file.getFileNameWithoutExtension();
+        }
+
+        auto& button = pinnedPresetButtons[(size_t) slot];
+        const bool active = id == processor.getActivePresetId();
+        button.setButtonText (presetName);
+        button.setTitle ("Quick switch slot " + juce::String (slot + 1) + ": " + presetName);
+        button.fill = active ? kAmberBg : kControl;
+        button.border = active ? kAmberBorder : kCardBorder;
+        button.textColour = active ? kAmber : kTextSoft;
+        button.setTooltip ("Quick switch slot " + juce::String (slot + 1) + ": " + presetName
+            + "\nClick to apply. Use the preset menu to change this slot.");
+        button.setVisible (true);
+        button.repaint();
+    }
     const auto& apvts = processor.getAPVTS();
     auto enabled = [&apvts] (const char* id)
     {
@@ -5148,9 +7447,42 @@ void TurdPolishAudioProcessorEditor::updatePresetView()
             active += effect.second;
         }
     presetStatus.setStatus (name, active);
+    int enabledCount = 0;
+    juce::String shortEffects;
+    for (const auto& effect : effects)
+        if (enabled (effect.first))
+        {
+            ++enabledCount;
+            if (enabledCount <= 3)
+            {
+                if (shortEffects.isNotEmpty()) shortEffects += kDot;
+                shortEffects += effect.second;
+            }
+        }
+    const auto compactSummary = enabledCount == 0 ? juce::String ("No processors enabled")
+        : juce::String (enabledCount) + " active" + kDot + shortEffects
+            + (enabledCount > 3 ? " + " + juce::String (enabledCount - 3) : juce::String());
+    processingHeader.setCollapsedSummary (compactSummary);
     muteMicButton.setVisible (muteMicAttachment != nullptr);
     micCheckButton.setVisible (muteMicAttachment != nullptr);
     if (processor.supportsStandalone()) shortcutsButton.setVisible (true);
+}
+
+void TurdPolishAudioProcessorEditor::applyPinnedPresetSlot (int slot)
+{
+    const auto pinned = processor.getPinnedPresetSlots();
+    if (! juce::isPositiveAndBelow (slot, (int) pinned.size())) return;
+    juce::String error;
+    if (! processor.applyPresetId (pinned[(size_t) slot], error))
+    {
+        showReferenceStatus (error.isNotEmpty() ? error
+            : "Finish the current recording or setup before changing the preset.");
+        return;
+    }
+    commitHistory();
+    chain.refreshEnabledStates();
+    analyzer.setResult (processor.getLatestResult());
+    updatePresetView();
 }
 
 void TurdPolishAudioProcessorEditor::updatePanelVisibility()
@@ -5160,10 +7492,15 @@ void TurdPolishAudioProcessorEditor::updatePanelVisibility()
     analyzer.setVisible (showAnalysis);
     referenceButton.setVisible (showAnalysis);
     referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
-    resetButton.setVisible (true);
     chain.setVisible (showProcessing);
-    chainOverview.setVisible (! showProcessing);
-    effectsChain.setVisible (showProcessing);
+    chainRailFrame.setVisible (showProcessing);
+    chainRailTitle.setVisible (false);
+    chainOrderButton.setVisible (showProcessing);
+    chainGlobalButton.setVisible (showProcessing);
+    chainResetButton.setVisible (showProcessing);
+    chainViewport.setVisible (showProcessing);
+    chainOverview.setVisible (false);
+    effectsChain.setVisible (false);
     for (int i = 0; i < (int) modules.size(); ++i)
         modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
 }
@@ -5188,30 +7525,24 @@ void TurdPolishAudioProcessorEditor::revealPanel (const DisclosureButton& header
 void TurdPolishAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
-}
-
-void TurdPolishAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
-{
-    const auto header = juce::Rectangle<float> (14.0f, 10.0f, (float) getWidth() - 28.0f,
-                                               owner.muteMicAttachment != nullptr ? 98.0f : 76.0f);
+    const auto topBand = juce::Rectangle<float> (0.0f, 0.0f, (float) getWidth(), 48.0f);
+    const auto lowerBand = juce::Rectangle<float> (0.0f, 48.0f, (float) getWidth(), 38.0f);
     g.setColour (kCard);
-    g.fillRoundedRectangle (header, kCardRadius);
-    const auto logoGlow = juce::Point<float> (46.0f, 37.0f);
-    const juce::ColourGradient headerFill (kAccent.withAlpha (0.22f), logoGlow,
-                                           kAccent.withAlpha (0.0f), logoGlow.translated (224.0f, 0.0f), true);
-    g.setGradientFill (headerFill);
-    g.fillRoundedRectangle (header, kCardRadius);
+    g.fillRect (topBand);
+    g.setColour (juce::Colour::fromRGB (0x15, 0x18, 0x1e));
+    g.fillRect (lowerBand);
     g.setColour (kCardBorder);
-    g.drawRoundedRectangle (header.reduced (0.5f), kCardRadius, 1.0f);
+    g.drawHorizontalLine (47, 0.0f, (float) getWidth());
+    g.drawHorizontalLine (85, 0.0f, (float) getWidth());
 
-    const auto logo = juce::Rectangle<float> (24.0f, 19.0f, 44.0f, 44.0f);
+    const auto logo = juce::Rectangle<float> (16.0f, 8.0f, 32.0f, 32.0f);
     const auto logoImage = juce::ImageCache::getFromMemory (BinaryData::TurdPolishLogo_png,
                                                             BinaryData::TurdPolishLogo_pngSize);
     if (logoImage.isValid())
     {
         juce::Graphics::ScopedSaveState clipState (g);
         juce::Path clip;
-        clip.addRoundedRectangle (logo, 13.0f);
+        clip.addEllipse (logo);
         g.reduceClipRegion (clip);
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImage (logoImage, logo, juce::RectanglePlacement::fillDestination);
@@ -5219,18 +7550,45 @@ void TurdPolishAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
     else
     {
         g.setColour (kAccent);
-        g.fillRoundedRectangle (logo, 13.0f);
+        g.fillEllipse (logo);
     }
-    g.setColour (kCardBorder);
-    g.drawRoundedRectangle (logo.reduced (0.5f), 13.0f, 1.0f);
-
-    g.setFont (uiFont (22.0f, true));
+    g.setFont (makeFont ("Segoe UI", 16.0f, true, -0.01f));
     g.setColour (kText);
-    g.drawText ("TurdPolish", 80, 19, 132, 28, juce::Justification::centredLeft, false);
-
-    g.setFont (capsFont (9.5f));
+    g.drawText ("TurdPolish", 56, 5, 118, 21, juce::Justification::centredLeft, false);
+    g.setFont (makeFont ("Segoe UI", 9.5f, false, 0.04f));
     g.setColour (kTextDim);
-    g.drawText ("VOICE CONSOLE", 81, 46, 128, 16, juce::Justification::centredLeft, false);
+    g.drawText ("VOICE CONSOLE" + kDot + "V1.2", 56, 25, 118, 13, juce::Justification::centredLeft, false);
+
+    g.setColour (kCardBorder);
+    g.drawVerticalLine (180, 7.0f, 35.0f);
+    if (presetButton.isVisible() && ! pinnedPresetButtons.empty())
+    {
+        g.drawVerticalLine (presetButton.getX() - 8, 53.0f, 79.0f);
+        const auto& lastSlot = pinnedPresetButtons.back();
+        if (lastSlot.isVisible())
+            g.drawVerticalLine (lastSlot.getRight() + 8, 53.0f, 79.0f);
+    }
+    if (micCheckButton.isVisible())
+        g.drawVerticalLine (micCheckButton.getX() - 8, 53.0f, 79.0f);
+}
+
+void TurdPolishAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
+{
+    g.fillAll (kBg);
+    if (owner.processingHeader.getToggleState() && owner.chainRailFrame.isVisible())
+    {
+        const auto headerB = owner.processingHeader.getBounds();
+        const auto rackB = juce::Rectangle<int> (
+            headerB.getX(), headerB.getY(),
+            headerB.getWidth(), owner.chainRailFrame.getBottom() - headerB.getY());
+        if (! rackB.isEmpty())
+        {
+            g.setColour (kCard);
+            g.fillRoundedRectangle (rackB.toFloat(), kCardRadius);
+            g.setColour (kCardBorder);
+            g.drawRoundedRectangle (rackB.toFloat().reduced (0.5f), kCardRadius, 1.0f);
+        }
+    }
 }
 
 void TurdPolishAudioProcessorEditor::resized()
@@ -5238,98 +7596,204 @@ void TurdPolishAudioProcessorEditor::resized()
     const auto window = getLocalBounds();
     calModal.setBounds (window);
 
-    constexpr int sessionHeight = 120, analyzerHeight = 370, meterHeight = 58, bannerHeight = 58;
-    constexpr int gap = 10, sectionHeight = 44, bottomPadding = 8, footerHeight = 34;
-    const int headerHeight = muteMicAttachment != nullptr ? 120 : 98;
-    constexpr bool hasBanner = true;
+    constexpr int sessionHeight = 214, analyzerHeight = 190;
+    const int meterHeight = window.getWidth() >= 1040 ? 96 : 104;
+    constexpr int gap = 6, sectionHeight = 30, bottomPadding = 8, footerHeight = 26;
+    constexpr int headerHeight = 86, contentGap = 10;
     const bool showAnalysis = analysisHeader.getToggleState();
     const bool showProcessing = processingHeader.getToggleState() && ! modules.empty();
-    const int processorHeight = showProcessing ? modules[(size_t) selectedModule]->getMinimumHeight() : 0;
-    const int effectsHeight = showProcessing ? 130 : 0;
-    const int minimumHeight = headerHeight + meterHeight + sessionHeight + 2 * sectionHeight + 4 * gap
-                            + (hasBanner ? bannerHeight + gap : 0)
-                            + (! showProcessing ? ChainOverview::preferredHeight : 0)
-                            + (showAnalysis ? analyzerHeight + gap : 0) + processorHeight + (effectsHeight ? effectsHeight + gap : 0)
-                            + bottomPadding + footerHeight;
-    const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
+    const int viewportHeight = juce::jmax (0, window.getHeight() - headerHeight - contentGap - footerHeight);
+    const int fixedContentHeight = meterHeight + sessionHeight + sectionHeight + 3 * gap
+                                 + (showAnalysis ? analyzerHeight + sectionHeight + 2 * gap : 0);
+    const int minimumInspectorHeight = showProcessing
+        ? modules[(size_t) selectedModule]->getMinimumHeight() : 0;
+    constexpr int chainStripHeight = 52;
+    const int processorHeight = showProcessing
+        ? chainStripHeight + gap + juce::jmax (minimumInspectorHeight,
+              viewportHeight - fixedContentHeight - bottomPadding - chainStripHeight - gap) : 0;
+    const int minimumHeight = fixedContentHeight + processorHeight + bottomPadding;
+    const int pageHeight = juce::jmax (minimumHeight, viewportHeight);
 
     const int scrollY = consoleViewport.getViewPositionY();
-    const int gutter = pageHeight > window.getHeight() ? consoleViewport.getScrollBarThickness() : 0;
-    consoleViewport.setBounds (window);
+    const int gutter = pageHeight > viewportHeight ? consoleViewport.getScrollBarThickness() : 0;
+    consoleViewport.setBounds (0, headerHeight + contentGap, window.getWidth(), viewportHeight);
+    footer.setBounds (window.withTop (window.getBottom() - footerHeight));
     consolePage.setSize (juce::jmax (0, window.getWidth() - gutter), pageHeight);
-    consoleViewport.setViewPosition (0, juce::jlimit (0, pageHeight - window.getHeight(), scrollY));
+    consoleViewport.setViewPosition (0, juce::jlimit (0, pageHeight - viewportHeight, scrollY));
 
     auto area = consolePage.getLocalBounds();
     const int width = area.getWidth();
+    const bool compact = window.getWidth() < 1000;
+    const int topY = 9, headerBtnH = 30, rowY = 52, routeRowHeight = 28;
 
-    // header buttons
-    const int topY = 21, btnH = 39;
-    const int micRowY = 70;
-    muteMicButton.setBounds (24, micRowY, micStatus.action.isEmpty() ? 104 : 180, 28);
-    shortcutsButton.setBounds (width - 180, micRowY, 156, 28);
-    micCheckButton.setBounds (shortcutsButton.getX() - 98, micRowY, 88, 28);
-    const int statusRight = micCheckButton.isVisible() ? micCheckButton.getX() - 10
-        : shortcutsButton.isVisible() ? shortcutsButton.getX() - 10 : width - 24;
-    micStatusLabel.setBounds (muteMicButton.getRight() + 12, micRowY,
-                              juce::jmax (0, statusRight - muteMicButton.getRight() - 12), 28);
-    int right = width - 24;
-    calibrateButton.setBounds (right - 112, topY, 112, btnH);
-    right -= 112 + 8;
-    if (recalibrateButton.isVisible())
+    int right = window.getWidth() - 16;
+    const int bypassW = compact ? 84 : 112;
+    sessionBar.getHeaderBypassControl().setButtonText (compact ? "Bypass" : "Live Bypass");
+    sessionBar.getHeaderBypassControl().setBounds (right - bypassW, topY, bypassW, headerBtnH);
+    sessionBar.getHeaderBypassControl().fontSize = 12.0f;
+    sessionBar.getHeaderBypassControl().radius = 6.0f;
+    sessionBar.getHeaderBypassControl().glyph = ConsoleButton::Glyph::liveBypass;
+    right -= bypassW + 8;
+    auto& monitorControl = sessionBar.getHeaderMonitorControl();
+    const int monitorW = compact ? 82 : 112;
+    monitorControl.setButtonText (processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? (compact ? "Local" : "Local Monitor") : (compact ? "Live" : "Live Monitor"));
+    monitorControl.setBounds (right - monitorW, topY, monitorW, headerBtnH);
+    right -= monitorW + 8;
+    const int recalW = compact ? 82 : 88;
+    recalibrateButton.setBounds (right - recalW, topY, recalW, headerBtnH);
+    recalibrateButton.fontSize = compact ? 10.0f : 11.0f;
+    recalibrateButton.radius = 6.0f;
+    right -= recalW + 8;
+    const int calW = compact ? 76 : 88;
+    calibrateButton.setBounds (right - calW, topY, calW, headerBtnH);
+    calibrateButton.fontSize = compact ? 10.0f : 11.0f;
+    calibrateButton.radius = 6.0f;
+
+    muteMicButton.setVisible (muteMicAttachment != nullptr);
+    if (muteMicAttachment != nullptr)
     {
-        recalibrateButton.setBounds (right - 96, topY, 96, btnH);
-        right -= 96 + 8;
+        muteMicButton.setBounds (188, topY + 1, 116, 28);
+        muteMicButton.fontSize = 9.0f;
+        muteMicButton.radius = 14.0f;
     }
-    helpButton.setBounds (right - 52, topY, 52, btnH);
-    right -= 52 + 8;
-    presetButton.setBounds (right - 76, topY, 76, btnH);
-    area.removeFromTop (headerHeight);
-    footer.setBounds (area.removeFromBottom (footerHeight));
+
+    int utilityRight = window.getWidth() - 14;
+    resetButton.setButtonText ("Reset");
+    const int resetW = compact ? 44 : 50;
+    resetButton.setBounds (utilityRight - resetW, rowY, resetW, routeRowHeight);
+    resetButton.fontSize = compact ? 8.5f : 9.5f;
+    resetButton.radius = 4.0f;
+    resetButton.setVisible (true);
+    utilityRight -= resetW + (compact ? 4 : 6);
+
+    helpButton.setButtonText ("Help");
+    const int helpW = compact ? 42 : 48;
+    helpButton.setBounds (utilityRight - helpW, rowY, helpW, routeRowHeight);
+    helpButton.fontSize = compact ? 8.5f : 9.5f;
+    helpButton.radius = 4.0f;
+    helpButton.setVisible (true);
+    utilityRight -= helpW + (compact ? 4 : 6);
+
+    shortcutsButton.setButtonText ("Shortcuts");
+    const int shortcutsW = compact ? 72 : 80;
+    shortcutsButton.setBounds (utilityRight - shortcutsW, rowY, shortcutsW, routeRowHeight);
+    shortcutsButton.fontSize = compact ? 8.5f : 9.5f;
+    shortcutsButton.radius = 4.0f;
+    shortcutsButton.setVisible (processor.supportsStandalone());
+    if (shortcutsButton.isVisible())
+        utilityRight -= shortcutsW + (compact ? 4 : 6);
+
+    if (micCheckButton.isVisible())
+    {
+        const int checkW = compact ? 64 : 88;
+        micCheckButton.setButtonText (compact ? "Signal" : "Signal Check");
+        micCheckButton.setBounds (utilityRight - checkW, rowY, checkW, routeRowHeight);
+        micCheckButton.fontSize = compact ? 8.5f : 9.5f;
+        micCheckButton.radius = 4.0f;
+        utilityRight -= checkW + (compact ? 4 : 6);
+    }
+    else
+        micCheckButton.setVisible (false);
+
+    const int routeW = compact ? juce::jlimit (148, 166, 148 + (window.getWidth() - 800) / 10) : 236;
+    micStatusLabel.setBounds (14, rowY, routeW, routeRowHeight);
+    micStatusLabel.setVisible (true);
+    micStatusLabel.setFont (makeFont ("Segoe UI", 10.0f, false));
+    int x = 14 + routeW + 6;
+
+    const auto activePresetName = processor.getActivePresetName();
+    const bool presetIsModified = processor.isActivePresetModified();
+    const float presetTextWidth = juce::GlyphArrangement::getStringWidth (
+        uiFont (compact ? 9.0f : 9.5f, presetButton.bold, presetButton.kerning),
+        "Preset: " + activePresetName);
+    const int presetMinimumWidth = compact ? 132 : 136;
+    const int presetMaximumWidth = compact ? 176 : 210;
+    const int presetW = juce::jlimit (presetMinimumWidth, presetMaximumWidth,
+        juce::roundToInt (presetTextWidth + (presetIsModified ? 80.0f : 30.0f)));
+    presetButton.setBounds (x, rowY, presetW, routeRowHeight);
+    presetButton.fontSize = compact ? 9.0f : 9.5f;
+    presetButton.radius = 6.0f;
+    presetButton.glyph = ConsoleButton::Glyph::dropdown;
+    presetButton.setButtonText ("Preset: " + activePresetName);
+    presetButton.textRightInset = presetIsModified ? 68.0f : 16.0f;
+    presetModifiedBadge.setBounds (x + presetW - 64, rowY + 5, 44, 18);
+    presetModifiedBadge.setVisible (presetIsModified);
+    x += presetW + 6;
+    for (size_t slot = 0; slot < pinnedPresetButtons.size(); ++slot)
+    {
+        auto& button = pinnedPresetButtons[slot];
+        auto& saveButton = pinnedPresetSaveButtons[slot];
+        const float slotTextWidth = juce::GlyphArrangement::getStringWidth (
+            uiFont (compact ? 9.0f : 9.5f, button.bold, button.kerning), button.getButtonText());
+        const int slotW = juce::jlimit (72, 108, juce::roundToInt (slotTextWidth + 52.0f));
+        button.setBounds (x, rowY, slotW, routeRowHeight);
+        button.fontSize = compact ? 9.0f : 9.5f;
+        button.radius = 5.0f;
+        button.textRightInset = 25.0f;
+        button.setVisible (true);
+        saveButton.setBounds (x + slotW - 23, rowY + 2, 22, 24);
+        saveButton.setVisible (true);
+        x += slotW + 4;
+    }
+    utilityButton.setVisible (false);
+
     area.reduce (14, 0);
 
-    meters.setBounds (area.removeFromTop (meterHeight));
-    area.removeFromTop (gap);
     sessionBar.setBounds (area.removeFromTop (sessionHeight));
     area.removeFromTop (gap);
-
-    if (hasBanner)
-    {
-        presetStatus.setBounds (area.removeFromTop (bannerHeight));
-        area.removeFromTop (gap);
-    }
-
-    auto analysisRow = area.removeFromTop (sectionHeight);
+    meters.setBounds (area.removeFromTop (meterHeight));
     area.removeFromTop (gap);
+
     if (showAnalysis)
     {
+        auto analysisRow = area.removeFromTop (sectionHeight);
+        analysisRow.removeFromTop (0);
         referenceButton.setBounds (analysisRow.removeFromRight (128));
         referenceUnavailable.setBounds (referenceButton.getBounds());
         analysisRow.removeFromRight (gap);
+        analysisHeader.setBounds (analysisRow);
+        analysisHeader.setButtonText ("Reference Match and Live Scope");
+        analysisHeader.setToggleState (true, juce::dontSendNotification);
+        area.removeFromTop (gap);
         analyzer.setBounds (area.removeFromTop (analyzerHeight));
         area.removeFromTop (gap);
     }
-    analysisHeader.setBounds (analysisRow);
+    else
+    {
+        analysisHeader.setBounds (0, 0, 0, 0);
+        referenceButton.setBounds (0, 0, 0, 0);
+        referenceUnavailable.setBounds (0, 0, 0, 0);
+    }
+    analysisHeader.setVisible (showAnalysis);
 
     auto processingRow = area.removeFromTop (sectionHeight);
     area.removeFromTop (gap);
-    resetButton.setBounds (processingRow.removeFromRight (84));
-    processingRow.removeFromRight (gap);
     if (showProcessing)
     {
         auto processors = area.removeFromTop (processorHeight);
-        chain.setBounds (processors.removeFromLeft (204));
-        processors.removeFromLeft (12);
+        const auto chainBounds = processors.removeFromTop (chainStripHeight);
+        chainRailFrame.setBounds (chainBounds);
+        chainRailTitle.setBounds (0, 0, 0, 0);
+        constexpr int actionGap = 6;
+        const int resetW = 58, orderW = 76, globalW = 76;
+        const int actionWidth = resetW + orderW + globalW + actionGap * 2;
+        chainResetButton.setBounds (chainBounds.getRight() - resetW - 8, chainBounds.getY() + 10, resetW, 30);
+        chainOrderButton.setBounds (chainResetButton.getX() - actionGap - orderW, chainBounds.getY() + 10, orderW, 30);
+        chainGlobalButton.setBounds (chainOrderButton.getX() - actionGap - globalW, chainBounds.getY() + 10, globalW, 30);
+        const auto chainBody = chainBounds.withTrimmedLeft (1).withTrimmedRight (actionWidth + 8)
+                                      .withTrimmedTop (1).withTrimmedBottom (1);
+        chainViewport.setBounds (chainBody);
+        chain.setSize (juce::jmax (0, chain.getContentWidth()), chain.getContentHeight());
+        chain.scrollSelectionIntoView();
+        processors.removeFromTop (gap);
         for (auto& m : modules)
             m->setBounds (processors);
-        if (effectsHeight)
-        {
-            area.removeFromTop (gap);
-            effectsChain.setBounds (area.removeFromTop (effectsHeight));
-        }
     }
     else
     {
-        chainOverview.setBounds (area.removeFromTop (ChainOverview::preferredHeight));
+        chainViewport.setBounds (0, 0, 0, 0);
+        chainOverview.setBounds (0, 0, 0, 0);
     }
     processingHeader.setBounds (processingRow);
 }

@@ -331,6 +331,71 @@ inline void processFinishingModules (juce::AudioBuffer<float>& b, int n, const C
         }
 }
 
+/** Process the user-ordered modules as one sequence. Limiter remains a dedicated
+    final stage after output trim and singing, matching the long-standing latency
+    contract while allowing every other processor to move across group boundaries. */
+inline void processOrderedChain (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
+    SpeechGate& gate, GateReleaseLink& link, SpectralDenoiser& denoise,
+    AutoEq& eq, DynamicEq& dyn, Compressor& comp, DeEsser& deess,
+    std::array<SpeechEffects, 4>& speech, GainRider& rider,
+    PitchCorrector& pitch, VoiceFx& fx, RoomReverb& reverb)
+{
+    const auto order = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    const auto gateAt = std::find (order.begin(), order.end(), (int) Module::gate);
+    const auto denoiseAt = std::find (order.begin(), order.end(), (int) Module::denoise);
+    const int gateToDenoiseDelay = gateAt < denoiseAt ? SpectralDenoiser::fftSize - 1 : 0;
+    const std::uint8_t* gateClosing = nullptr;
+    AutoEq::Settings settings;
+    settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
+    settings.freq = p.eqFreq; settings.gain = p.eqGain; settings.q = p.eqQ; settings.extra = p.extraEq;
+
+    for (int position = 0; position < moduleCount - 1; ++position)
+    {
+        switch ((Module) order[(size_t) position])
+        {
+            case Module::gate:
+                gate.setParams (p.gateThresholdDb, p.gateCloseOffsetDb, p.gateRangeDb, p.gateAttackMs,
+                                p.gateHoldMs, p.gateReleaseMs, p.gateLookaheadMs, p.gateScFreq, p.gateEnabled);
+                gateClosing = link.processGate (gate, b, n, p.gateEnabled && p.gateRangeDb > 0,
+                                                gateToDenoiseDelay);
+                break;
+            case Module::denoise:
+                denoise.setParams (p.nrEnabled, p.nrStrength, p.noiseMode);
+                denoise.process (b, n);
+                break;
+            case Module::plosive: processSpeechModule (b, n, p, speech, 0); break;
+            case Module::click: processSpeechModule (b, n, p, speech, 1); break;
+            case Module::clarity: processSpeechModule (b, n, p, speech, 2); break;
+            case Module::echo: processSpeechModule (b, n, p, speech, 3); break;
+            case Module::eq: eq.process (b, n, settings); break;
+            case Module::dynamicEq:
+                dyn.process (b, n, p.dynamicEqEnabled, p.dynamicEqFreq, p.dynamicEqQ,
+                             p.dynamicEqThreshold, p.dynamicEqRange);
+                break;
+            case Module::compressor:
+                comp.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
+                                p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
+                comp.process (b, n, nullptr, gateClosing);
+                break;
+            case Module::deEsser:
+                deess.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio,
+                                 p.deessMaxReductionDb);
+                deess.process (b, n);
+                break;
+            case Module::rider:
+                rider.process (b, n, p.riderEnabled, p.riderTarget, p.riderRange,
+                               p.riderResponse, p.riderFloor);
+                break;
+            case Module::pitch: pitch.process (b, n, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale); break;
+            case Module::voiceFx: fx.process (b, n, p.fxEnabled ? p.fxMode : 0, p.fxAmount); break;
+            case Module::reverb: reverb.process (b, n, p.reverbEnabled, p.reverbSize, p.reverbMix); break;
+            case Module::limiter:
+            case Module::count:
+                break;
+        }
+    }
+}
+
 /** Exact chain latency in samples (gate lookahead + STFT + limiter lookahead).
     Single source of truth for the reported latency, the A/B dry ring and offline renders. */
 inline int chainLatencySamples (double sampleRate, float gateLookaheadMs, bool pitchEnabled = false) noexcept
@@ -451,10 +516,8 @@ struct Pipeline
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
 
-        const auto* gateClosing = processInputModules (buffer, numSamples, p, gate, gateReleaseLink, denoiser, speech);
-
-        processOrderedVoice (buffer, numSamples, p, eq, dynamicEq, compressor, deEsser, gateClosing);
-        processFinishingModules (buffer, numSamples, p, speech, rider, pitch, fx, reverb);
+        processOrderedChain (buffer, numSamples, p, gate, gateReleaseLink, denoiser,
+                             eq, dynamicEq, compressor, deEsser, speech, rider, pitch, fx, reverb);
 
         outGain.setTargetValue (dbToGain (p.outputGainDb));
         for (int n = 0; n < numSamples; ++n)

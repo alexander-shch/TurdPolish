@@ -26,19 +26,34 @@ test('all local image references and module tabs have matching assets', () => {
   assert.deepEqual(Object.values(modules).map(module => module.title).sort(), appNames.sort());
 });
 
-test('preset sharing and creative effects describe the shared processing chain', () => {
+test('product news has recent work and an in-progress update', () => {
+  assert.match(html, /href="#updates"/);
+  const updates = html.slice(html.indexOf('id="updates"'), html.indexOf('id="features"'));
+  assert.match(updates, /aria-labelledby="updates-title"/);
+  assert.match(updates, /Recent work/);
+  assert.match(updates, /In progress/);
+  assert.match(updates, /processor ordering/i);
+});
+
+test('preset sharing and creative processors describe the shared processing chain', () => {
   assert.match(html, /href="#presets-and-effects"/);
   assert.match(html, /id="presets-and-effects"/);
   const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="presets-and-effects"'));
   const presets = html.slice(html.indexOf('id="presets-and-effects"'), html.indexOf('id="how-it-works"'));
   for (const key of ['pitch', 'voice-fx', 'reverb']) {
-    assert.doesNotMatch(chain, new RegExp(`data-module="${key}"`));
-    assert.match(presets, new RegExp(`aria-controls="effect-panel"[^>]*data-module="${key}"`));
+    assert.match(chain, new RegExp(`aria-controls="chain-panel"[^>]*data-module="${key}"`));
   }
+  assert.doesNotMatch(html, /id="effect-panel"|aria-controls="effect-panel"/);
   assert.match(chain, /data-module="limiter"/);
+  assert.match(chain, /Creative/);
+  assert.match(chain, /Safety/);
   assert.match(presets, /factory and user presets share one pool/i);
   assert.match(presets, /learned noise and Reference Match profiles remain local/i);
-  assert.doesNotMatch(html, /Superstar|I'm a Superstar/);
+  const creative = html.slice(html.indexOf('id="creative-sound"'), html.indexOf('id="how-it-works"'));
+  assert.match(html, /href="#creative-sound"/);
+  assert.match(creative, /Singing mode/i);
+  assert.match(creative, /saturation, doubling and ducked delay/i);
+  assert.match(creative, /assets\/creative-sound\.png/);
 });
 
 test('every processor tab opens its own capture and supports keyboard navigation', () => {
@@ -67,13 +82,11 @@ test('every processor tab opens its own capture and supports keyboard navigation
   }
   let prevented = false;
   tabs.at(-1).events.keydown({ key: 'Home', preventDefault() { prevented = true; } });
-  const effects = tabs.filter(tab => tab.getAttribute('aria-controls') === 'effect-panel');
-  assert.ok(prevented && effects[0].focused);
-  effects[0].events.keydown({ key: 'ArrowLeft', preventDefault() {} });
-  assert.ok(effects.at(-1).focused);
-  const chain = tabs.filter(tab => tab.getAttribute('aria-controls') === 'chain-panel');
-  chain[0].events.keydown({ key: 'ArrowUp', preventDefault() {} });
-  assert.ok(chain.at(-1).focused);
+  assert.ok(prevented && tabs[0].focused);
+  tabs[0].events.keydown({ key: 'ArrowLeft', preventDefault() {} });
+  assert.ok(tabs.at(-1).focused);
+  tabs[0].events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.ok(tabs.at(-1).focused);
 });
 
 test('mobile processor picker covers the processing chain in groups', () => {
@@ -85,9 +98,9 @@ test('mobile processor picker covers the processing chain in groups', () => {
 });
 
 test('product captures have the expected dimensions', () => {
-  const heights = { standalone: 700, presets: 660, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
+  const heights = { standalone: 700, presets: 1040, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
     eq: 560, 'dynamic-eq': 560, compressor: 560, 'de-esser': 560, 'gain-rider': 560, clarity: 560,
-    'room-echo': 560, pitch: 500, 'voice-fx': 500, reverb: 500, limiter: 560 };
+    'room-echo': 560, pitch: 254, 'voice-fx': 230, reverb: 230, limiter: 560, 'creative-sound': 660 };
   for (const [name, height] of Object.entries(heights)) {
     const png = fs.readFileSync(path.join(root, 'assets', `${name}.png`));
     assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);

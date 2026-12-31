@@ -126,6 +126,30 @@ public:
         configured = false;
     }
 
+    // Reference Match owns an independent processing state. Copy into already
+    // prepared storage so activation never allocates on the audio thread.
+    void copyStateFrom (const SpeechGate& other) noexcept
+    {
+        if (ring.size() != other.ring.size()) return;
+        for (size_t channel = 0; channel < ring.size(); ++channel)
+        {
+            if (ring[channel].size() != other.ring[channel].size()) return;
+        }
+        for (size_t channel = 0; channel < ring.size(); ++channel)
+            std::copy (other.ring[channel].begin(), other.ring[channel].end(), ring[channel].begin());
+        sr = other.sr; chans = other.chans; maxDelay = other.maxDelay; writePos = other.writePos;
+        scHpf = other.scHpf; scZ1 = other.scZ1; scZ2 = other.scZ2;
+        msEnv = other.msEnv; envCoeff = other.envCoeff; envDb = other.envDb;
+        blockDetectorPeakDb = other.blockDetectorPeakDb;
+        thresholdDb = other.thresholdDb; closeOffsetDb = other.closeOffsetDb; rangeDb = other.rangeDb;
+        attackSamples = other.attackSamples; holdSamples = other.holdSamples;
+        releaseSamples = other.releaseSamples; delaySamples = other.delaySamples;
+        minGain.store (other.minGain.load()); enabled = other.enabled; configured = other.configured;
+        openState = other.openState; holdCounter = other.holdCounter; currentGain = other.currentGain;
+        rampActive = other.rampActive; rampStart = other.rampStart; rampTarget = other.rampTarget;
+        rampPos = other.rampPos; rampLen = other.rampLen;
+    }
+
     void setParams (float thresholdDbIn, float closeOffsetDbIn, float rangeDbIn,
                     float attackMs, float holdMs, float releaseMs,
                     float lookaheadMs, float scFreqHz, bool isEnabled)

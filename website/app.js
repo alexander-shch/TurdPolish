@@ -10,37 +10,33 @@ const modules = {
   'gain-rider': { number: '09', title: 'Gain Rider', description: 'Adjust speech level toward a target while limiting gain and avoiding quiet background noise.', optional: true },
   clarity: { number: '10', title: 'Clarity', description: 'Add a gentle presence boost for speech intelligibility.', optional: true },
   'room-echo': { number: '11', title: 'Room Echo Reduction', description: 'Attenuate decaying room tails with a light, adjustable reduction.', optional: true },
-  pitch: { title: 'Pitch Correction', description: 'Correct monophonic singing toward a selected key and scale. Adjust the correction strength.', effect: true },
-  'voice-fx': { title: 'Voice FX', description: 'Blend Radio, Telephone, Robot or Cinematic character effects with the original voice.', effect: true },
-  reverb: { title: 'Reverb', description: 'Add a short room sound with adjustable size and dry/wet mix.', effect: true },
-  limiter: { number: '12', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.' }
+  pitch: { number: '12', title: 'Pitch Correction', description: 'Correct monophonic singing toward a selected key and scale. Adjust the correction strength.', effect: true, captureHeight: 254 },
+  'voice-fx': { number: '13', title: 'Voice FX', description: 'Blend Radio, Telephone, Robot or Cinematic character effects with the original voice.', effect: true, captureHeight: 230 },
+  reverb: { number: '14', title: 'Reverb', description: 'Add a short room sound with adjustable size and dry/wet mix.', effect: true, captureHeight: 230 },
+  limiter: { number: '15', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.' }
 };
 
 const tabs = [...document.querySelectorAll('[data-module]')];
 function selectModule(tab, group, focus = false) {
   const key = tab.dataset.module;
   const module = modules[key];
-  const isEffect = Boolean(module.effect);
   for (const item of group) {
     const active = item === tab;
     item.setAttribute('aria-selected', String(active));
     item.tabIndex = active ? 0 : -1;
   }
-  document.querySelector(isEffect ? '#effect-panel' : '#chain-panel').setAttribute('aria-labelledby',
-    !isEffect && mobile.matches ? 'mobile-module-label' : tab.id);
-  document.querySelector(isEffect ? '#effect-title' : '#module-title').textContent = module.title;
-  document.querySelector(isEffect ? '#effect-description' : '#module-description').textContent = module.description;
-  if (!isEffect) {
-    document.querySelector('#mobile-module').value = key;
-    document.querySelector('#module-number').textContent = module.number;
-    document.querySelector('#module-context').textContent = module.optional
-      ? 'Shown after adding it to the processing chain with +.' : 'Shown in the default processing chain.';
-  }
-  const image = document.querySelector(isEffect ? '#effect-image' : '#module-image');
+  document.querySelector('#chain-panel').setAttribute('aria-labelledby', mobile.matches ? 'mobile-module-label' : tab.id);
+  document.querySelector('#mobile-module').value = key;
+  document.querySelector('#module-number').textContent = module.number;
+  document.querySelector('#module-context').textContent = module.optional
+    ? 'Optional processor. Add it to the chain when you need it.' : 'Part of the shared processing chain.';
+  document.querySelector('#module-title').textContent = module.title;
+  document.querySelector('#module-description').textContent = module.description;
+  const image = document.querySelector('#module-image');
   image.src = `assets/${key}.png`;
   image.alt = `TurdPolish ${module.title} controls`;
   image.width = module.effect ? 500 : 880;
-  image.height = module.effect ? 500 : 560;
+  image.height = module.effect ? module.captureHeight : 560;
   if (focus) tab.focus();
 }
 for (const tab of tabs) {
@@ -62,7 +58,7 @@ for (const tab of tabs) {
 const mobile = window.matchMedia('(max-width: 700px)');
 const tabList = document.querySelector('.chain-tabs');
 function updateOrientation() {
-  tabList.setAttribute('aria-orientation', 'vertical');
+  tabList.setAttribute('aria-orientation', 'horizontal');
   document.querySelector('#chain-panel').setAttribute('role', mobile.matches ? 'region' : 'tabpanel');
   const selected = tabs.find(tab => tab.getAttribute('aria-controls') === 'chain-panel' && tab.getAttribute('aria-selected') === 'true');
   if (selected) document.querySelector('#chain-panel').setAttribute('aria-labelledby', mobile.matches ? 'mobile-module-label' : selected.id);
@@ -101,14 +97,14 @@ async function showProjectMetrics() {
     if (!response.ok) return;
     const data = await response.json();
     if (Number.isSafeInteger(data.downloads) && data.downloads >= 0) {
-      const count = data.downloads.toLocaleString();
+      const count = new Intl.NumberFormat().format(data.downloads);
       for (const label of document.querySelectorAll('.download-count')) {
         label.textContent = `Join the community · ${count} ${data.downloads === 1 ? 'download' : 'downloads'}`;
         label.hidden = false;
       }
     }
     if (Number.isSafeInteger(data.visitors) && data.visitors >= 0) {
-      const count = data.visitors.toLocaleString();
+      const count = new Intl.NumberFormat().format(data.visitors);
       document.querySelector('#hero-visitors-value').textContent = `${count} ${data.visitors === 1 ? 'visitor' : 'visitors'} · last 30 days`;
       document.querySelector('.hero-visitors').hidden = false;
     }

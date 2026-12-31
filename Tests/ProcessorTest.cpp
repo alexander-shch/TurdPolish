@@ -423,25 +423,23 @@ static int testGroupedOrder()
 {
     int failures = 0;
     auto check = [&] (bool ok, const char* message)
-    { if (! ok) { std::printf ("GROUP ORDER FAILED: %s\n", message); ++failures; } };
+    { if (! ok) { std::printf ("CHAIN ORDER FAILED: %s\n", message); ++failures; } };
     auto positions = defaultModulePositions;
-    for (int group = 0; group < 4; ++group)
-    {
-        const int first = groupStarts[(size_t) group], end = groupStarts[(size_t) group + 1];
-        for (int i = first; i < end; ++i)
-            positions[(size_t) defaultModuleOrder[(size_t) i]] = first + end - 1 - i;
-    }
+    for (int i = 0; i < moduleCount - 1; ++i)
+        positions[(size_t) defaultModuleOrder[(size_t) i]] = moduleCount - 2 - i;
     const auto order = resolveModuleOrder (positions, 0);
     check (order.back() == (int) Module::limiter, "limiter is always last");
+    check (order.front() == (int) Module::reverb, "order can cross visible processing groups");
     check (moduleGroup ((int) Module::pitch) == 3, "pitch belongs to effects");
+    check (moduleDisplayGroup ((int) Module::echo) == 0, "room echo reduction displays in Cleanup");
+    check (moduleDisplayGroup ((int) Module::clarity) == 1, "Clarity displays in Tone and Dynamics");
     check (resolveModuleOrder (previousDefaultModulePositions, 2)
            == resolveModuleOrder (defaultModulePositions, 2), "legacy default order preserved");
-    for (int i = 0; i < moduleCount; ++i)
-    {
-        check (moduleGroup (order[(size_t) i]) == moduleGroup (defaultModuleOrder[(size_t) i]), "group boundaries preserved");
-        if (i < 14) check (order[(size_t) i] == defaultModuleOrder[(size_t) (groupStarts[(size_t) moduleGroup (order[(size_t) i])]
-                      + groupStarts[(size_t) moduleGroup (order[(size_t) i]) + 1] - 1 - i)], "group reversed");
-    }
+    for (int i = 0; i < moduleCount - 1; ++i)
+        check (order[(size_t) i] == defaultModuleOrder[(size_t) (moduleCount - 2 - i)], "all movable modules reverse in total order");
+    auto malformed = defaultModulePositions;
+    malformed[(size_t) Module::limiter] = 0;
+    check (resolveModuleOrder (malformed, 0).back() == (int) Module::limiter, "limiter pinned for malformed positions");
     auto live = std::make_unique<TurdPolishAudioProcessor>();
     auto& state = live->getAPVTS();
     for (auto* id : { pid::plosiveEnabled, pid::clickEnabled, pid::clarityEnabled, pid::echoEnabled,
@@ -458,6 +456,27 @@ static int testGroupedOrder()
     juce::String error;
     check (xml && restored->restorePresetXml (*xml, error), "preset restores positions");
     check (resolveModuleOrder (restored->getDisplayedChainParams().modulePositions, 0) == order, "order round trip");
+    state.getParameter (pid::clarityEnabled)->setValueNotifyingHost (0.0f);
+    live->setModuleInserted ((int) Module::clarity, true);
+    live->setModuleInserted ((int) Module::limiter, false);
+    juce::MemoryBlock membershipState;
+    live->getStateInformation (membershipState);
+    auto membershipXml = live->getXmlFromBinary (membershipState.getData(), (int) membershipState.getSize());
+    if (membershipXml != nullptr)
+    {
+        juce::MemoryBlock binary;
+        live->copyXmlToBinary (*membershipXml, binary);
+        restored->setStateInformation (binary.getData(), (int) binary.getSize());
+        check (restored->isModuleInserted ((int) Module::clarity), "inserted bypassed module survives state restore");
+        check (restored->isModuleInserted ((int) Module::limiter), "limiter membership cannot be removed");
+        membershipXml->removeAttribute ("chainMembership");
+        juce::MemoryBlock legacyBinary;
+        live->copyXmlToBinary (*membershipXml, legacyBinary);
+        restored->setStateInformation (legacyBinary.getData(), (int) legacyBinary.getSize());
+        check (! restored->isModuleInserted ((int) Module::clarity), "legacy state infers membership from enabled values");
+    }
+    else
+        check (false, "chain membership state serializes");
     constexpr double sr = 48000;
     constexpr int block = 256;
     live->setPlayConfigDetails (2, 2, sr, block); live->prepareToPlay (sr, block);
@@ -483,7 +502,7 @@ static int testGroupedOrder()
     }
     const double db = 10 * std::log10 (std::max (err, 1e-20) / std::max (power, 1e-20));
     check (db < -60, "reordered live/offline parity");
-    std::printf ("GROUP ORDER: parity %.1f dB, %d failures\n", db, failures);
+    std::printf ("CHAIN ORDER: parity %.1f dB, %d failures\n", db, failures);
     live->releaseResources();
     return failures;
 }
@@ -517,12 +536,12 @@ static int testEffectCardRemoval()
         card.mouseDown (event);
         return true;
     };
-    bool ok = mainChain.rowBounds ((int) Module::pitch).isEmpty()
+    bool ok = ! mainChain.rowBounds ((int) Module::pitch).isEmpty()
         && ! card.rowBounds ((int) Module::pitch).isEmpty()
         && click ((int) Module::pitch) && value (pid::pitchEnabled) < .5f
         && std::abs (value (pid::pitchStrength) - .42f) < .01f;
     ok = click ((int) Module::voiceFx) && ok && value (pid::fxEnabled) < .5f
-        && card.rowBounds ((int) Module::voiceFx).isEmpty() && ! card.rowBounds ((int) Module::reverb).isEmpty()
+        && ! card.rowBounds ((int) Module::voiceFx).isEmpty() && ! card.rowBounds ((int) Module::reverb).isEmpty()
         && std::abs (value (pid::fxMode) - 1) < .01f;
     ok = click ((int) Module::reverb) && ok && value (pid::reverbEnabled) < .5f
         && std::abs (value (pid::reverbMix) - 8) < .01f;
@@ -796,21 +815,17 @@ static int testSingingKeepsPitchInMainChain()
         && proc->getAPVTS().getRawParameterValue (pid::pitchEnabled)->load() > .5f;
     if (editor)
     {
-        // Website processing screenshots show the default chain. Optional effects
-        // are exercised separately by the grouped-order and removal tests.
+        // The console keeps every module visible, including disabled modules.
         ChainCard defaultChain (*proc);
         defaultChain.setSize (204, 500);
-        for (auto id : { Module::plosive, Module::click, Module::dynamicEq, Module::rider,
-                         Module::clarity, Module::echo, Module::pitch, Module::voiceFx, Module::reverb })
-            ok = defaultChain.rowBounds ((int) id).isEmpty() && ok;
-        for (auto id : { Module::gate, Module::denoise, Module::eq, Module::compressor, Module::deEsser, Module::limiter })
-            ok = ! defaultChain.rowBounds ((int) id).isEmpty() && ok;
+        for (int id = 0; id < moduleCount; ++id)
+            ok = ! defaultChain.rowBounds (id).isEmpty() && ok;
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         editor->selectModule ((int) Module::eq);
         ok = snapshot ("ui_superstar_chain.png") && ok;
         // Give every processor enough vertical room to avoid capturing the viewport scrollbar.
         editor->setSize (880, 1300);
-        constexpr int sitePanelTop = 448;
+        constexpr int sitePanelTop = 400;
         struct SiteModule { Module id; const char* file; };
         for (auto item : { SiteModule { Module::gate, "ui_site_gate.png" },
                            SiteModule { Module::denoise, "ui_site_denoise.png" },
@@ -917,9 +932,82 @@ static int saveCurrentConsoleSnapshot()
                 difference += std::abs (withEffect[i] - withoutEffect[i]);
         ok = ok && difference > 0.01;
     }
+    if (ok)
+    {
+        // Give the UI capture real measured calibration values and real segment timings.
+        std::vector<float> noise ((size_t) (4.0 * sr));
+        uint32_t seed = 777u;
+        for (auto& sample : noise)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            sample = (((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f) * 0.0008f;
+        }
+        auto captureTake = [&] (CalibrationTake take, const std::vector<float>& audio)
+        {
+            proc->requestCalibrationStart (take);
+            bool started = false;
+            for (int pos = 0; pos < (int) audio.size(); pos += 256)
+            {
+                const int count = std::min (256, (int) audio.size() - pos);
+                if (! feedBlock (*proc, audio.data(), pos, count)) return false;
+                if (proc->isCalRecording()) started = true;
+                else if (started) break;
+            }
+            return started && proc->isAnalysisReady() && proc->storeCalibrationTake (take);
+        };
+        const auto speechTake = makeSyntheticSpeech (sr);
+        ok = captureTake (CalibrationTake::noise, noise)
+            && captureTake (CalibrationTake::speech, speechTake);
+        if (ok && proc->startCalibrationAnalysis())
+        {
+            for (int waitedMs = 0; proc->isCalibrationAnalysisRunning() && waitedMs < 20000; waitedMs += 2)
+                juce::Thread::sleep (2);
+            const auto result = proc->collectCalibrationAnalysis();
+            ok = result != nullptr && result->valid && result->hasMeasuredLevels;
+            for (int waitedMs = 0; proc->isSessionRefreshRunning() && waitedMs < 20000; waitedMs += 2)
+                juce::Thread::sleep (2);
+            if (proc->hasPendingSessionRefresh())
+                ok = proc->collectSessionRefresh() && ok;
+        }
+        else ok = false;
+    }
     std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
     if (editor && ok)
     {
+        editor->setSize (1344, 756);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        SessionBar* sessionCard = nullptr;
+        MeterCard* meterCard = nullptr;
+        auto findCards = [&] (auto&& self, juce::Component& parent) -> void
+        {
+            if (sessionCard == nullptr) sessionCard = dynamic_cast<SessionBar*> (&parent);
+            if (meterCard == nullptr) meterCard = dynamic_cast<MeterCard*> (&parent);
+            for (int i = 0; i < parent.getNumChildComponents(); ++i)
+                self (self, *parent.getChildComponent (i));
+        };
+        findCards (findCards, *editor);
+        if (sessionCard != nullptr)
+            sessionCard->markCalibrationSession();
+        const bool referenceGeometry = sessionCard != nullptr && sessionCard->getHeight() == 214
+            && meterCard != nullptr && meterCard->getHeight() == 96;
+        auto referenceImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto referenceFile = juce::File::getCurrentWorkingDirectory().getChildFile (
+            "build/ui_session_meter_reference_width.png");
+        referenceFile.deleteFile();
+        juce::FileOutputStream referenceStream (referenceFile);
+        juce::PNGImageFormat referencePng;
+        ok = referenceGeometry && referenceStream.openedOk()
+            && referencePng.writeImageToStream (referenceImage, referenceStream) && ok;
+
+        editor->setSize (800, 640);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        auto compactImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto compactFile = juce::File::getCurrentWorkingDirectory().getChildFile (
+            "build/ui_session_meter_800x640.png");
+        compactFile.deleteFile();
+        juce::FileOutputStream compactStream (compactFile);
+        ok = compactStream.openedOk() && referencePng.writeImageToStream (compactImage, compactStream) && ok;
+
         editor->setSize (880, 700);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
@@ -1179,7 +1267,8 @@ static int testSessionCompareControls()
 
 static int testMeterGuidance()
 {
-    MeterCard meter;
+    TurdPolishAudioProcessor processor;
+    MeterCard meter (processor);
     auto tooltip = meter.getTooltip();
     bool ok = tooltip.contains ("integrated LUFS")
            && tooltip.contains ("estimated true peak in dBTP")
@@ -1194,6 +1283,20 @@ static int testMeterGuidance()
            && ! tooltip.contains ("host's input selection");
     meter.setInputGuidance (false, true);
     ok = ok && ! meter.getTooltip().contains ("No live input");
+    ok = ok && mfui::dbfsMeterZone (-36.0f) == mfui::MeterZone::green
+        && mfui::dbfsMeterZone (-36.01f) == mfui::MeterZone::neutral
+        && mfui::dbfsMeterZone (-12.0f) == mfui::MeterZone::green
+        && mfui::dbfsMeterZone (-11.99f) == mfui::MeterZone::amber
+        && mfui::dbfsMeterZone (-3.0f) == mfui::MeterZone::amber
+        && mfui::dbfsMeterZone (-2.99f) == mfui::MeterZone::red
+        && mfui::truePeakMeterZone (-1.01f) == mfui::MeterZone::green
+        && mfui::truePeakMeterZone (-1.0f) == mfui::MeterZone::amber
+        && mfui::truePeakMeterZone (0.0f) == mfui::MeterZone::amber
+        && mfui::truePeakMeterZone (0.01f) == mfui::MeterZone::red
+        && mfui::gainReductionMeterZone (5.99f) == mfui::MeterZone::green
+        && mfui::gainReductionMeterZone (6.0f) == mfui::MeterZone::amber
+        && mfui::gainReductionMeterZone (12.0f) == mfui::MeterZone::amber
+        && mfui::gainReductionMeterZone (14.0f) == mfui::MeterZone::red;
     if (! ok)
         std::printf ("FAIL: meter guidance tooltip did not match current signal context\n");
     return ok ? 0 : 1;
@@ -1359,18 +1462,44 @@ static int testSoundControlsDisclosure()
     auto* disclosure = dynamic_cast<DisclosureButton*> (
         findById (findById, *editor, "sound-controls-disclosure"));
     auto* overview = findById (findById, *editor, "chain-overview");
-    auto* status = dynamic_cast<PresetStatusCard*> (findById (findById, *editor, "active-preset-status"));
-    if (primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr || status == nullptr)
+    auto* chainRail = findById (findById, *editor, "signal-chain-rail");
+    auto* chainFrame = dynamic_cast<CardComponent*> (findById (findById, *editor, "signal-chain-frame"));
+    auto* chainTitle = dynamic_cast<juce::Label*> (findById (findById, *editor, "signal-chain-title"));
+    auto* chainOrder = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-order"));
+    auto* chainGlobal = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-global"));
+    auto* chainReset = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-reset-order"));
+    auto* status = dynamic_cast<juce::Button*> (findById (findById, *editor, "active-preset-status"));
+    auto* modifiedBadge = findById (findById, *editor, "preset-modified-badge");
+    auto* help = dynamic_cast<juce::Button*> (findById (findById, *editor, "help"));
+    auto* shortcuts = dynamic_cast<juce::Button*> (findById (findById, *editor, "keyboard-shortcuts"));
+    auto* viewport = dynamic_cast<juce::Viewport*> (findById (findById, *editor, "console-viewport"));
+    auto* chainViewport = dynamic_cast<juce::Viewport*> (findById (findById, *editor, "signal-chain-viewport"));
+    auto* slotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-1"));
+    auto* slotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-2"));
+    auto* saveSlotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-1"));
+    auto* saveSlotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-2"));
+    if (primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr
+        || chainRail == nullptr || chainFrame == nullptr || chainTitle == nullptr || chainOrder == nullptr
+        || chainGlobal == nullptr || chainReset == nullptr
+        || status == nullptr || modifiedBadge == nullptr || viewport == nullptr
+        || chainViewport == nullptr || slotOne == nullptr || slotTwo == nullptr
+        || saveSlotOne == nullptr || saveSlotTwo == nullptr || help == nullptr
+        || (proc->supportsStandalone() && shortcuts == nullptr))
     {
         std::printf ("FAIL: sound controls components missing\n");
         return 1;
     }
 
-    const bool collapsedStartup = primary->isVisible()
-        && primary->getButtonText() == "Set up mic"
-        && ! disclosure->getToggleState() && overview->isVisible() && reset->isVisible();
-    const bool layoutFits = ! disclosure->getBounds().intersects (reset->getBounds())
+    const bool expandedStartup = primary->isVisible()
+        && primary->getButtonText() == "Calibrate"
+        && disclosure->getToggleState() && ! overview->isVisible() && chainRail->isVisible()
+        && chainFrame->isVisible() && ! chainTitle->isVisible() && chainOrder->isVisible()
+        && chainGlobal->isVisible() && chainReset->isVisible()
+        && disclosure->getDescription().isNotEmpty() && help->isVisible() && reset->isVisible()
+        && (! proc->supportsStandalone() || (shortcuts != nullptr && shortcuts->isVisible()));
+    const bool layoutFits = ! disclosure->getBounds().intersects (help->getBounds())
         && ! primary->getBounds().intersects (status->getBounds());
+    const bool headerToContentGap = viewport->getY() == 96;
     auto simpleImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
     juce::File simpleImageFile ("build/ui_sound_controls.png");
     simpleImageFile.deleteFile();
@@ -1379,8 +1508,11 @@ static int testSoundControlsDisclosure()
     const bool simpleSnapshotSaved = simpleImageStream.openedOk()
         && simplePng.writeImageToStream (simpleImage, simpleImageStream);
     editor->setSize (1366, 768);
-    const bool wideLayoutFits = primary->isVisible() && reset->isVisible() && status->isVisible()
-        && ! disclosure->getBounds().intersects (reset->getBounds())
+    const bool wideLayoutFits = primary->isVisible() && help->isVisible() && status->isVisible()
+        && saveSlotOne->isVisible() && saveSlotTwo->isVisible()
+        && slotOne->getBounds().contains (saveSlotOne->getBounds())
+        && slotTwo->getBounds().contains (saveSlotTwo->getBounds())
+        && ! disclosure->getBounds().intersects (help->getBounds())
         && ! primary->getBounds().intersects (status->getBounds());
     auto wideImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
     juce::File wideImageFile ("build/ui_sound_controls_wide.png");
@@ -1388,37 +1520,373 @@ static int testSoundControlsDisclosure()
     juce::FileOutputStream wideImageStream (wideImageFile);
     const bool wideSnapshotSaved = wideImageStream.openedOk()
         && simplePng.writeImageToStream (wideImage, wideImageStream);
+    editor->setSize (1344, 756);
+    editor->selectModule ((int) Module::gate);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    auto chainRailTopImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File chainRailTopImageFile ("build/ui_chain_rail_top_reference_width.png");
+    chainRailTopImageFile.deleteFile();
+    juce::FileOutputStream chainRailTopImageStream (chainRailTopImageFile);
+    const bool chainRailTopSnapshotSaved = chainRailTopImageStream.openedOk()
+        && simplePng.writeImageToStream (chainRailTopImage, chainRailTopImageStream);
+    editor->selectModule ((int) Module::deEsser);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool chainRailGeometryMatches = chainFrame->isVisible() && ! chainTitle->isVisible()
+        && chainOrder->isVisible()
+        && chainFrame->getWidth() > editor->getWidth() / 2
+        && chainFrame->getLocalBounds().contains (chainOrder->getBounds().translated (
+            -chainFrame->getX(), -chainFrame->getY()))
+        && chainViewport->getX() == chainFrame->getX() + 1
+        && chainViewport->getY() == chainFrame->getY() + 1
+        && chainViewport->getWidth() < chainFrame->getWidth() - 180
+        && chainViewport->getHeight() == chainFrame->getHeight() - 2
+        && chainViewport->isHorizontalScrollBarShown();
+    auto chainRailImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File chainRailImageFile ("build/ui_chain_rail_reference_width.png");
+    chainRailImageFile.deleteFile();
+    juce::FileOutputStream chainRailImageStream (chainRailImageFile);
+    const bool chainRailSnapshotSaved = chainRailImageStream.openedOk()
+        && simplePng.writeImageToStream (chainRailImage, chainRailImageStream);
+    editor->setSize (1366, 768);
+    editor->selectModule ((int) Module::deEsser);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    auto* deEsserCurve = dynamic_cast<DeEsserCurve*> (
+        findById (findById, *editor, "deesser-response-curve"));
+    auto* consoleViewport = findById (findById, *editor, "console-viewport");
+    const bool deEsserCurveGeometryMatches = deEsserCurve != nullptr
+        && deEsserCurve->getWidth() == DeEsserCurve::width
+        && deEsserCurve->getHeight() == DeEsserCurve::height;
+    auto graphAboveRotaries = [] (DeEsserCurve* curve)
+    {
+        auto* panel = curve != nullptr ? dynamic_cast<ModulePanel*> (curve->getParentComponent()) : nullptr;
+        if (panel == nullptr) return false;
+        int rotaryCount = 0;
+        for (int i = 0; i < panel->getNumChildComponents(); ++i)
+            if (auto* slider = dynamic_cast<juce::Slider*> (panel->getChildComponent (i));
+                slider != nullptr && slider->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag)
+            {
+                ++rotaryCount;
+                if (curve->getBottom() > slider->getY()) return false;
+            }
+        return rotaryCount == 4;
+    };
+    const bool deEsserGraphAboveDials = graphAboveRotaries (deEsserCurve);
+    const bool deEsserHelpFitsViewport = deEsserCurve != nullptr && consoleViewport != nullptr
+        && consoleViewport->getLocalArea (deEsserCurve, deEsserCurve->getLocalBounds()).getBottom()
+            <= consoleViewport->getHeight();
+    auto wideKnobImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File wideKnobImageFile ("build/ui_knobs_deesser_wide.png");
+    wideKnobImageFile.deleteFile();
+    juce::FileOutputStream wideKnobImageStream (wideKnobImageFile);
+    const bool wideKnobSnapshotSaved = wideKnobImageStream.openedOk()
+        && simplePng.writeImageToStream (wideKnobImage, wideKnobImageStream);
+    editor->setSize (1168, 1127);
+    editor->selectModule ((int) Module::deEsser);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const int utilityLeft = shortcuts != nullptr && shortcuts->isVisible()
+        ? shortcuts->getX() : help->getX();
+    const auto textFits = [] (const ConsoleButton& button)
+    {
+        const auto font = mfui::uiFont (button.fontSize, button.bold, button.kerning);
+        const auto needed = juce::roundToInt (
+            juce::GlyphArrangement::getStringWidth (font, button.getButtonText()) * 0.8f) + 12;
+        return button.getWidth() >= needed;
+    };
+    const bool tallSlotsFit = slotOne->isVisible() && slotTwo->isVisible()
+        && slotOne->getRight() <= slotTwo->getX() && slotTwo->getRight() <= utilityLeft
+        && textFits (*slotOne) && textFits (*slotTwo);
+    ModulePanel* visiblePanel = nullptr;
+    auto findVisiblePanel = [] (auto&& self, juce::Component& parent) -> ModulePanel*
+    {
+        if (auto* panel = dynamic_cast<ModulePanel*> (&parent))
+            return panel->isVisible() ? panel : nullptr;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* panel = self (self, *parent.getChildComponent (i))) return panel;
+        return nullptr;
+    };
+    visiblePanel = findVisiblePanel (findVisiblePanel, *editor);
+    const bool tallPanelUsesHeight = visiblePanel != nullptr && visiblePanel->getHeight() >= 500
+        && visiblePanel->getWidth() >= consoleViewport->getWidth() - 40;
+    bool tallControlsInsideInspector = visiblePanel != nullptr;
+    int rotarySliderCount = 0;
+    int rotaryLabelCount = 0;
+    bool rotaryLabelsBelowCaps = visiblePanel != nullptr;
+    bool rotaryGeometryMatches = visiblePanel != nullptr;
+    if (visiblePanel != nullptr)
+        for (int i = 0; i < visiblePanel->getNumChildComponents(); ++i)
+        {
+            auto* child = visiblePanel->getChildComponent (i);
+            if (child->isVisible() && ! visiblePanel->getLocalBounds().contains (child->getBounds()))
+                tallControlsInsideInspector = false;
+            if (auto* slider = dynamic_cast<juce::Slider*> (child))
+            {
+                if (slider->getSliderStyle() != juce::Slider::RotaryHorizontalVerticalDrag) continue;
+                ++rotarySliderCount;
+                const auto angles = slider->getRotaryParameters();
+                rotaryGeometryMatches = rotaryGeometryMatches
+                    && std::abs ((angles.endAngleRadians - angles.startAngleRadians)
+                                 - juce::MathConstants<float>::pi * 1.5f) < 0.001f
+                    && slider->getTextBoxWidth() == 72 && slider->getTextBoxHeight() == 24
+                    && slider->getHeight() == 112;
+            }
+            if (auto* label = dynamic_cast<juce::Label*> (child))
+            {
+                const auto text = label->getText();
+                if (text == "Frequency" || text == "Threshold" || text == "Ratio" || text == "Max Reduction")
+                {
+                    ++rotaryLabelCount;
+                    bool belowCap = false;
+                    for (int j = 0; j < visiblePanel->getNumChildComponents(); ++j)
+                        if (auto* slider = dynamic_cast<juce::Slider*> (visiblePanel->getChildComponent (j)))
+                            if (slider->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
+                                && label->getBounds().getCentreX() >= slider->getX() - 4
+                                && label->getBounds().getCentreX() <= slider->getRight() + 4
+                                && label->getY() >= slider->getY() + 68
+                                && label->getBottom() <= slider->getBottom() - slider->getTextBoxHeight())
+                                belowCap = true;
+                    rotaryLabelsBelowCaps = rotaryLabelsBelowCaps && belowCap;
+                }
+            }
+        }
+    rotaryGeometryMatches = rotaryGeometryMatches && rotarySliderCount >= 4;
+    rotaryLabelsBelowCaps = rotaryLabelsBelowCaps && rotaryLabelCount == 4;
+    auto tallImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File tallImageFile ("build/ui_sound_controls_tall.png");
+    tallImageFile.deleteFile();
+    juce::FileOutputStream tallImageStream (tallImageFile);
+    const bool tallSnapshotSaved = tallImageStream.openedOk()
+        && simplePng.writeImageToStream (tallImage, tallImageStream);
+    editor->setSize (800, 640);
+    editor->selectModule ((int) Module::deEsser);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    auto* compactDeEsserCurve = dynamic_cast<DeEsserCurve*> (
+        findById (findById, *editor, "deesser-response-curve"));
+    const bool compactDeEsserFitsViewport = compactDeEsserCurve != nullptr && consoleViewport != nullptr
+        && consoleViewport->getLocalArea (compactDeEsserCurve, compactDeEsserCurve->getLocalBounds()).getBottom()
+            <= consoleViewport->getHeight() && graphAboveRotaries (compactDeEsserCurve);
+    auto compactDeEsserImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File compactDeEsserImageFile ("build/ui_knobs_deesser_800x640.png");
+    compactDeEsserImageFile.deleteFile();
+    juce::FileOutputStream compactDeEsserImageStream (compactDeEsserImageFile);
+    const bool compactDeEsserSnapshotSaved = compactDeEsserImageStream.openedOk()
+        && simplePng.writeImageToStream (compactDeEsserImage, compactDeEsserImageStream);
+    editor->setSize (800, 400);
+    const int primaryHeaderY = primary->getY();
+    const int helpHeaderY = help->getY();
+    viewport->setViewPosition (0, 100);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool headerStaysPinned = viewport->getViewPositionY() > 0
+        && primary->getY() == primaryHeaderY && help->getY() == helpHeaderY;
     editor->setSize (800, 640);
     disclosure->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool controlsOpened = disclosure->getToggleState() && ! overview->isVisible() && reset->isVisible();
+    const bool controlsClosed = ! disclosure->getToggleState() && ! overview->isVisible()
+        && ! chainRail->isVisible() && ! chainFrame->isVisible()
+        && ! chainTitle->isVisible() && ! chainOrder->isVisible();
     disclosure->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool controlsClosed = ! disclosure->getToggleState() && overview->isVisible();
+    const bool controlsOpened = disclosure->getToggleState() && ! overview->isVisible()
+        && chainRail->isVisible() && chainFrame->isVisible()
+        && ! chainTitle->isVisible() && chainOrder->isVisible()
+        && chainGlobal->isVisible() && chainReset->isVisible();
 
-    const auto gateId = "chain-overview-" + juce::String ((int) Module::gate);
-    auto* gate = dynamic_cast<juce::Button*> (findById (findById, *editor, gateId));
-    if (gate != nullptr && gate->isVisible()) gate->triggerClick();
+    editor->selectModule ((int) Module::gate);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool selectingModuleOpensControls = gate != nullptr && ! overview->isVisible()
+    const bool selectingModuleOpensControls = ! overview->isVisible() && chainRail->isVisible()
         && disclosure->getToggleState();
     proc->applyFactoryPreset (4);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
-    const bool presetVisible = status->getPresetNameForTesting() == "Singing"
-        && status->getActiveEffectsForTesting().contains ("Singing effect");
+    const bool presetVisible = status->getButtonText().endsWith ("Singing")
+        && proc->getAPVTS().getRawParameterValue (pid::singingEnabled)->load() > .5f;
     auto* ratio = proc->getAPVTS().getParameter (pid::compRatio);
     ratio->setValueNotifyingHost (ratio->convertTo0to1 (5.0f));
     juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
-    const bool modifiedVisible = status->getPresetNameForTesting() == "Singing · Modified";
-    const bool ok = collapsedStartup && layoutFits && simpleSnapshotSaved && wideLayoutFits && wideSnapshotSaved
-        && controlsOpened && controlsClosed && selectingModuleOpensControls && presetVisible && modifiedVisible;
+    const bool modifiedVisible = status->getButtonText().endsWith ("Singing") && modifiedBadge->isVisible();
+    editor->setSize (1366, 768);
+    const auto modifiedHeaderImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File modifiedHeaderFile ("build/ui_sound_controls_modified.png");
+    modifiedHeaderFile.deleteFile();
+    juce::FileOutputStream modifiedHeaderStream (modifiedHeaderFile);
+    const bool modifiedHeaderSnapshotSaved = modifiedHeaderStream.openedOk()
+        && simplePng.writeImageToStream (modifiedHeaderImage, modifiedHeaderStream);
+    auto* presetButton = dynamic_cast<ConsoleButton*> (status);
+    const float modifiedPresetTextWidth = presetButton != nullptr
+        ? juce::GlyphArrangement::getStringWidth (
+            mfui::uiFont (presetButton->fontSize, presetButton->bold, presetButton->kerning),
+            presetButton->getButtonText()) : 0.0f;
+    const bool modifiedTextReserved = presetButton != nullptr && modifiedBadge->isVisible()
+        && modifiedBadge->getX() > presetButton->getX()
+        && modifiedBadge->getRight() <= presetButton->getRight() - 18
+        && presetButton->textRightInset >= 64.0f
+        && presetButton->getWidth() - presetButton->textRightInset - 8.0f >= modifiedPresetTextWidth;
+    const bool ok = expandedStartup && layoutFits && simpleSnapshotSaved && wideLayoutFits && wideSnapshotSaved
+        && wideKnobSnapshotSaved && deEsserCurveGeometryMatches && deEsserHelpFitsViewport
+        && deEsserGraphAboveDials
+        && chainRailGeometryMatches && chainRailSnapshotSaved
+        && chainRailTopSnapshotSaved
+        && tallSlotsFit && tallPanelUsesHeight
+        && tallControlsInsideInspector && tallSnapshotSaved && compactDeEsserSnapshotSaved
+        && compactDeEsserFitsViewport
+        && rotaryGeometryMatches && rotaryLabelsBelowCaps
+        && headerStaysPinned && headerToContentGap
+        && controlsOpened && controlsClosed && selectingModuleOpensControls && presetVisible && modifiedVisible
+        && modifiedTextReserved && modifiedHeaderSnapshotSaved;
     if (! ok)
-        std::printf ("FAIL: sound controls disclosure (startup=%d layout=%d screenshot=%d wide=%d/%d open=%d close=%d select=%d preset=%d modified=%d)\n",
-                     collapsedStartup ? 1 : 0, layoutFits ? 1 : 0, simpleSnapshotSaved ? 1 : 0,
-                     wideLayoutFits ? 1 : 0, wideSnapshotSaved ? 1 : 0,
+        std::printf ("FAIL: sound controls disclosure (startup=%d layout=%d screenshot=%d wide=%d/%d/%d tall=%d/%d/%d/%d knobs=%d open=%d close=%d select=%d preset=%d modified=%d)\n",
+                     expandedStartup ? 1 : 0, layoutFits ? 1 : 0, simpleSnapshotSaved ? 1 : 0,
+                     wideLayoutFits ? 1 : 0, wideSnapshotSaved ? 1 : 0, wideKnobSnapshotSaved ? 1 : 0,
+                     tallSlotsFit ? 1 : 0, tallPanelUsesHeight ? 1 : 0,
+                     tallControlsInsideInspector ? 1 : 0, tallSnapshotSaved ? 1 : 0,
+                     rotaryGeometryMatches && rotaryLabelsBelowCaps && chainRailGeometryMatches
+                         && chainRailSnapshotSaved && chainRailTopSnapshotSaved ? 1 : 0,
                      controlsOpened ? 1 : 0, controlsClosed ? 1 : 0, selectingModuleOpensControls ? 1 : 0,
-                     presetVisible ? 1 : 0, modifiedVisible ? 1 : 0);
+                      presetVisible ? 1 : 0, modifiedVisible && modifiedTextReserved && modifiedHeaderSnapshotSaved ? 1 : 0);
     editor.reset();
+    return ok ? 0 : 1;
+}
+
+static int testReferenceSettingsKeyboardAccess()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+        dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor == nullptr) return 1;
+    editor->setSize (800, 640);
+
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* open = dynamic_cast<juce::Button*> (findById (findById, *editor, "session-reference-open"));
+    auto* disclosure = dynamic_cast<DisclosureButton*> (
+        findById (findById, *editor, "reference-analysis-disclosure"));
+    if (open == nullptr || disclosure == nullptr) return 1;
+
+    open->grabKeyboardFocus();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool accessible = open->isVisible() && open->getWantsKeyboardFocus()
+        && open->getTitle() == "Open Reference Match settings";
+    open->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool settingsOpened = disclosure->isVisible() && disclosure->getToggleState();
+    const bool ok = accessible && settingsOpened;
+    if (! ok)
+        std::printf ("FAIL: Reference Match keyboard access (accessible=%d opened=%d)\n",
+                     accessible ? 1 : 0, settingsOpened ? 1 : 0);
+    return ok ? 0 : 1;
+}
+
+static int testChainRailKeyboardReachability()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    for (int module = 0; module < turdpolish::moduleCount; ++module)
+        proc->setModuleInserted (module, true);
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+        dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor == nullptr) return 1;
+    editor->setSize (800, 640);
+
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* rail = dynamic_cast<SignalChainBar*> (findById (findById, *editor, "signal-chain-rail"));
+    auto* viewport = dynamic_cast<juce::Viewport*> (findById (findById, *editor, "signal-chain-viewport"));
+    if (rail == nullptr || viewport == nullptr) return 1;
+    rail->refreshEnabledStates();
+
+    std::vector<bool> visited (turdpolish::moduleCount + 1, false);
+    rail->onSelect = [&] (int selected) { if (juce::isPositiveAndBelow (selected, (int) visited.size()))
+                                             visited[(size_t) selected] = true; };
+    rail->setSelected (0);
+    bool keyboardWorked = true;
+    for (int step = 0; step < (int) turdpolish::moduleCount; ++step)
+    {
+        keyboardWorked = keyboardWorked && rail->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        if (step + 1 < (int) turdpolish::moduleCount)
+            keyboardWorked = keyboardWorked && rail->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+    }
+    bool allRowsInContent = true;
+    for (int id = 0; id < (int) turdpolish::moduleCount; ++id)
+    {
+        const auto row = rail->rowBounds (id);
+        allRowsInContent = allRowsInContent && ! row.isEmpty()
+            && row.getHeight() == 34 && row.getY() >= 0 && row.getBottom() <= rail->getHeight();
+    }
+    const bool globalScrolledIntoView = rail->keyPressed (
+        juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 0))
+        && visited[(size_t) turdpolish::moduleCount];
+    const auto limiterBounds = rail->rowBounds ((int) Module::limiter);
+    const bool finalModuleVisible = limiterBounds.getX() >= viewport->getViewPositionX()
+        && limiterBounds.getRight() <= viewport->getViewPositionX() + viewport->getWidth();
+
+    auto& params = proc->getAPVTS();
+    params.getParameter (pid::gateEnabled)->setValueNotifyingHost (1.0f);
+    params.getParameter (pid::nrEnabled)->setValueNotifyingHost (1.0f);
+    rail->refreshEnabledStates();
+    const auto before = proc->getDisplayedChainParams();
+    rail->setSelected ((int) Module::gate);
+    const bool orderKeyHandled = rail->keyPressed (
+        juce::KeyPress (juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier, 0));
+    const auto after = proc->getDisplayedChainParams();
+    const auto beforeOrder = resolveModuleOrder (before.modulePositions, before.chainOrder);
+    const auto afterOrder = resolveModuleOrder (after.modulePositions, after.chainOrder);
+    bool everyModuleVisited = true;
+    for (bool wasVisited : visited) everyModuleVisited = everyModuleVisited && wasVisited;
+    const bool ok = rail->getWantsKeyboardFocus() && viewport->getViewedComponent() == rail
+        && rail->getWidth() > viewport->getWidth() && keyboardWorked && everyModuleVisited
+        && allRowsInContent && globalScrolledIntoView && finalModuleVisible
+        && orderKeyHandled && beforeOrder != afterOrder;
+    if (! ok)
+        std::printf ("FAIL: chain keyboard/scroll access (focus=%d scroll=%d rows=%d visited=%d global=%d order=%d)\n",
+                     rail->getWantsKeyboardFocus() ? 1 : 0,
+                      rail->getWidth() > viewport->getWidth() ? 1 : 0,
+                     allRowsInContent ? 1 : 0, everyModuleVisited ? 1 : 0,
+                     globalScrolledIntoView ? 1 : 0, beforeOrder != afterOrder ? 1 : 0);
+    if (! ok)
+    {
+        std::printf ("  order before:"); for (const int id : beforeOrder) std::printf (" %d", id);
+        std::printf ("\n  order after:"); for (const int id : afterOrder) std::printf (" %d", id);
+        std::printf ("\n");
+    }
+    return ok ? 0 : 1;
+}
+
+static int testCalibrationTakeManagementCanClose()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    CalibrationModal modal (*proc);
+    bool canceled = false;
+    modal.onCancel = [&] { canceled = true; };
+    modal.setBounds (0, 0, 800, 640);
+    modal.setState (CalibrationModal::Mode::takeManagement, CalibrationTake::speech,
+                    0, 0.0f, 15, {}, true, false);
+
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* close = dynamic_cast<juce::Button*> (findById (findById, modal, "calibration-close"));
+    const bool closeAvailable = close != nullptr && close->isVisible() && close->isEnabled();
+    if (closeAvailable)
+    {
+        close->triggerClick();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+    const bool ok = closeAvailable && canceled && ! proc->isCalibrationAnalysisRunning();
+    if (! ok) std::printf ("FAIL: calibration take-management close path (found=%d visible=%d enabled=%d canceled=%d mode=%d)\n",
+                          close != nullptr ? 1 : 0, close != nullptr && close->isVisible() ? 1 : 0,
+                          close != nullptr && close->isEnabled() ? 1 : 0, canceled ? 1 : 0,
+                          (int) modal.getMode());
     return ok ? 0 : 1;
 }
 
@@ -1428,11 +1896,12 @@ static int testMicConnectionCheck()
     auto proc = std::make_unique<TurdPolishAudioProcessor>();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     bool signalCheckOpened = false;
+    juce::String selectedOutput = "CABLE Input (VB-Audio Virtual Cable)";
     proc->setSignalCheckHandler ([&] (juce::Component&) { signalCheckOpened = true; });
-    proc->setMicStatusHandlers ([]
+    proc->setMicStatusHandlers ([&]
     {
-        return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output (VB-Audio Virtual Cable)",
-                                     {}, false, "USB microphone", "CABLE Input (VB-Audio Virtual Cable)" };
+        return StandaloneMicStatus { "Other apps should select CABLE Output (VB-Audio Virtual Cable)",
+                                     {}, false, "USB microphone", selectedOutput };
     }, {});
 
     std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
@@ -1451,32 +1920,123 @@ static int testMicConnectionCheck()
     auto* check = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-connection-check"));
     auto* status = dynamic_cast<juce::Label*> (findById (findById, *editor, "microphone-route-status"));
     auto* liveState = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-live-state"));
+    auto* primary = dynamic_cast<juce::Button*> (findById (findById, *editor, "primary-mic-setup"));
+    auto* liveBypass = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "session-live-bypass"));
+    auto* preset = dynamic_cast<juce::Button*> (findById (findById, *editor, "active-preset-status"));
+    auto* help = dynamic_cast<juce::Button*> (findById (findById, *editor, "help"));
     auto* shortcuts = dynamic_cast<juce::Button*> (findById (findById, *editor, "keyboard-shortcuts"));
-    const bool controlsPresent = check != nullptr && status != nullptr && liveState != nullptr && shortcuts != nullptr;
+    auto* slotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-1"));
+    auto* slotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-2"));
+    auto* saveSlotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-1"));
+    auto* saveSlotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-2"));
+    const bool controlsPresent = check != nullptr && status != nullptr && liveState != nullptr && primary != nullptr
+        && liveBypass != nullptr
+        && preset != nullptr
+        && help != nullptr && shortcuts != nullptr && slotOne != nullptr && slotTwo != nullptr
+        && saveSlotOne != nullptr && saveSlotTwo != nullptr;
     if (! controlsPresent)
     {
         std::printf ("FAIL: microphone connection controls missing\n");
         return 1;
     }
 
-    const bool hintVisible = status->getText() == "Other apps: CABLE Output (VB-Audio Virtual Cable)";
-    const bool layoutFits = ! check->getBounds().intersects (status->getBounds())
-        && ! check->getBounds().intersects (liveState->getBounds())
-        && ! check->getBounds().intersects (shortcuts->getBounds());
+    const bool hintVisible = status->getText().containsIgnoreCase ("CABLE Input");
+    const bool routeTooltip = check->getTooltip().containsIgnoreCase ("CABLE Output");
+    bool pinsNotified = false;
+    TurdPolishAudioProcessor::PinnedPresetSlots observedPins;
+    const auto initialPins = proc->getPinnedPresetSlots();
+    proc->pinnedPresetSlotsChanged = [&] (TurdPolishAudioProcessor::PinnedPresetSlots pins)
+    {
+        observedPins = std::move (pins);
+        pinsNotified = true;
+    };
+    proc->setPinnedPresetSlot (0, initialPins[1]);
+    const auto swappedPins = proc->getPinnedPresetSlots();
+    const bool quickSlots = slotOne->isVisible() && slotTwo->isVisible()
+        && slotOne->getTitle().startsWith ("Quick switch slot 1:")
+        && slotTwo->getTitle().startsWith ("Quick switch slot 2:")
+        && pinsNotified && swappedPins[0] == initialPins[1] && swappedPins[1] == initialPins[0]
+        && observedPins == swappedPins;
+    selectedOutput = "Speakers (Realtek Audio)";
+    liveState->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool directRouteIsTruthful = status->getText().containsIgnoreCase ("Speakers")
+        && ! status->getText().containsIgnoreCase ("CABLE");
+    selectedOutput = "CABLE Input (VB-Audio Virtual Cable)";
+    liveState->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool layoutFits = ! check->getBounds().intersects (liveState->getBounds())
+        && ! check->getBounds().intersects (help->getBounds())
+        && ! liveState->getBounds().intersects (help->getBounds())
+        && ! slotOne->getBounds().intersects (slotTwo->getBounds())
+        && ! slotTwo->getBounds().intersects (liveState->getBounds())
+        && slotTwo->getRight() <= shortcuts->getX()
+        && check->getY() == slotOne->getY()
+        && liveState->getY() < check->getY()
+        && liveBypass->glyph == ConsoleButton::Glyph::liveBypass
+        && liveBypass->getY() == primary->getY()
+        && liveBypass->getHeight() == 30
+        && primary->getBounds().getCentreY() == liveState->getBounds().getCentreY();
+    bool responsiveHeadersFit = true;
+    const auto quickSlotTextFits = [] (const ConsoleButton& button)
+    {
+        const auto font = mfui::uiFont (button.fontSize, button.bold, button.kerning);
+        const auto needed = juce::roundToInt (
+            juce::GlyphArrangement::getStringWidth (font, button.getButtonText()) * 0.8f) + 12;
+        return button.getWidth() >= needed;
+    };
+    for (const int width : { 800, 1000, 1100, 1168, 1366 })
+    {
+        editor->setSize (width, 640);
+        responsiveHeadersFit = responsiveHeadersFit
+            && status->getFont().getStringWidth (status->getText()) <= status->getWidth() - 8
+            && ! status->getBounds().intersects (check->getBounds())
+            && ! check->getBounds().intersects (preset->getBounds())
+            && ! preset->getBounds().intersects (slotOne->getBounds())
+            && ! slotOne->getBounds().intersects (slotTwo->getBounds())
+            && slotOne->getBounds().contains (saveSlotOne->getBounds())
+            && slotTwo->getBounds().contains (saveSlotTwo->getBounds())
+            && slotTwo->getRight() <= shortcuts->getX()
+            && quickSlotTextFits (*slotOne) && quickSlotTextFits (*slotTwo)
+            && liveState->getBounds().getCentreY() == primary->getBounds().getCentreY()
+            && check->getY() == slotOne->getY();
+    }
+    editor->setSize (1366, 768);
+    auto wideMicImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File wideMicImageFile ("build/ui_mic_connection_wide.png");
+    wideMicImageFile.deleteFile();
+    juce::FileOutputStream wideMicImageStream (wideMicImageFile);
+    juce::PNGImageFormat wideMicPng;
+    const bool wideMicSnapshotSaved = wideMicImageStream.openedOk()
+        && wideMicPng.writeImageToStream (wideMicImage, wideMicImageStream);
+    editor->setSize (1168, 1127);
+    const bool tallStandaloneHeadersFit = status->getFont().getStringWidth (status->getText()) <= status->getWidth() - 8
+        && slotOne->getRight() <= slotTwo->getX() && slotTwo->getRight() <= shortcuts->getX()
+        && quickSlotTextFits (*slotOne) && quickSlotTextFits (*slotTwo);
+    juce::PNGImageFormat micPng;
+    auto tallMicImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File tallMicImageFile ("build/ui_mic_connection_tall.png");
+    tallMicImageFile.deleteFile();
+    juce::FileOutputStream tallMicImageStream (tallMicImageFile);
+    const bool tallMicSnapshotSaved = tallMicImageStream.openedOk()
+        && micPng.writeImageToStream (tallMicImage, tallMicImageStream);
+    editor->setSize (800, 640);
     auto micImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
     juce::File micImageFile ("build/ui_mic_connection.png");
     micImageFile.deleteFile();
     juce::FileOutputStream micImageStream (micImageFile);
-    juce::PNGImageFormat micPng;
     const bool micSnapshotSaved = micImageStream.openedOk() && micPng.writeImageToStream (micImage, micImageStream);
     check->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-    const bool ok = check->isVisible() && status->isVisible() && hintVisible
-        && layoutFits && micSnapshotSaved && signalCheckOpened;
+    const bool ok = check->isVisible() && liveState->isVisible() && help->isVisible()
+        && hintVisible && routeTooltip && quickSlots && directRouteIsTruthful
+        && layoutFits && responsiveHeadersFit && tallStandaloneHeadersFit && wideMicSnapshotSaved && tallMicSnapshotSaved
+        && micSnapshotSaved && signalCheckOpened;
     if (! ok)
-        std::printf ("FAIL: microphone connection check (visible=%d hint=%d layout=%d screenshot=%d opened=%d text=%s)\n",
-                     check->isVisible() ? 1 : 0, hintVisible ? 1 : 0, layoutFits ? 1 : 0,
-                     micSnapshotSaved ? 1 : 0, signalCheckOpened ? 1 : 0, status->getText().toRawUTF8());
+        std::printf ("FAIL: microphone connection check (visible=%d hint=%d quick-slots=%d layout=%d screenshot=%d opened=%d text=%s)\n",
+                     check->isVisible() ? 1 : 0, hintVisible ? 1 : 0, quickSlots ? 1 : 0,
+                     layoutFits ? 1 : 0, micSnapshotSaved ? 1 : 0,
+                     signalCheckOpened ? 1 : 0, status->getText().toRawUTF8());
     editor.reset();
     return ok ? 0 : 1;
 }
@@ -1719,6 +2279,9 @@ int main (int argc, char** argv)
     fails += testCalibrationCompletionFeedback();
     fails += testResetConfirmationCancel();
     fails += testSoundControlsDisclosure();
+    fails += testReferenceSettingsKeyboardAccess();
+    fails += testChainRailKeyboardReachability();
+    fails += testCalibrationTakeManagementCanClose();
     fails += testMicConnectionCheck();
     fails += testChainOverview();
     fails += testSimpleSoundControls();
@@ -2910,14 +3473,14 @@ int main (int argc, char** argv)
             for (const auto& t : buttonTexts)
             {
                 if (t.containsIgnoreCase ("record")) hasRecord = true;
-                if (t.equalsIgnoreCase ("Set up mic")) hasMicSetup = true;
-                if (t.equalsIgnoreCase ("Recalibrate")) hasRecalibrate = true;
+                if (t.equalsIgnoreCase ("Calibrate")) hasMicSetup = true;
+                if (t.startsWithIgnoreCase ("Recalibrate")) hasRecalibrate = true;
             }
             std::printf ("UI buttons (%d): %s\n", buttonTexts.size(),
                          buttonTexts.joinIntoString (" | ").toRawUTF8());
             if (hasRecord || ! hasMicSetup || ! hasRecalibrate)
             {
-                std::printf ("FAIL: editor exposes a Record button or misses Set up mic/Recalibrate\n");
+                std::printf ("FAIL: editor exposes a Record button or misses Calibrate/Recalibrate\n");
                 ++fails;
             }
         }
@@ -2955,16 +3518,31 @@ int main (int argc, char** argv)
             auto pump = [&] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
             auto findButton = [&] (const juce::String& text) -> juce::Button*
             {
-                juce::Button* found = nullptr;
+                juce::Button* visibleFound = nullptr;
+                juce::Button* hiddenFound = nullptr;
+                auto visibleInEditor = [&] (juce::Component& component)
+                {
+                    for (auto* current = &component; current != nullptr; current = current->getParentComponent())
+                    {
+                        if (current == uiEd.get()) return true;
+                        if (! current->isVisible()) return false;
+                    }
+                    return false;
+                };
                 std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
                 {
-                    if (found != nullptr) return;
                     if (auto* b = dynamic_cast<juce::Button*> (&c))
-                        if (b->getButtonText().equalsIgnoreCase (text)) { found = b; return; }
+                        if (b->getButtonText().equalsIgnoreCase (text)
+                            || (text.equalsIgnoreCase ("Recalibrate")
+                                && b->getButtonText().startsWithIgnoreCase ("Recalibrate")))
+                        {
+                            if (visibleInEditor (*b)) visibleFound = b;
+                            else if (hiddenFound == nullptr) hiddenFound = b;
+                        }
                     for (auto* child : c.getChildren()) walk (*child);
                 };
                 walk (*uiEd);
-                return found;
+                return visibleFound != nullptr ? visibleFound : hiddenFound;
             };
             auto snap = [&] (const juce::String& name)
             {
@@ -2972,7 +3550,9 @@ int main (int argc, char** argv)
                 auto outFile = juce::File ("build/" + name);
                 outFile.deleteFile();
                 juce::FileOutputStream stream (outFile);
-                if (stream.openedOk()) { juce::PNGImageFormat png; png.writeImageToStream (img, stream); }
+                if (! stream.openedOk()) return false;
+                juce::PNGImageFormat png;
+                return png.writeImageToStream (img, stream);
             };
             auto feed = [&] (const std::vector<float>& data, int fromSample, int toSample)
             {
@@ -2992,7 +3572,13 @@ int main (int argc, char** argv)
             auto click = [&] (const juce::String& text) -> bool
             {
                 auto* b = findButton (text);
-                if (b == nullptr || ! b->isVisible() || ! b->isEnabled()) return false;
+                if (b == nullptr || ! b->isEnabled()) return false;
+                for (auto* current = static_cast<juce::Component*> (b); current != nullptr;
+                     current = current->getParentComponent())
+                {
+                    if (current == uiEd.get()) break;
+                    if (! current->isVisible()) return false;
+                }
                 b->triggerClick();
                 pump (90);
                 return true;
@@ -3008,7 +3594,7 @@ int main (int argc, char** argv)
                 return false;
             };
             // Step 1: Calibrate opens Step 1 prep modal -> Ready -> countdown -> recording.
-            bool okUi = click ("Set up mic");
+            bool okUi = click ("Calibrate");
             okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr
                         && findButton ("Cancel") != nullptr;
             snap ("ui_guided_step1_prep.png");
@@ -3031,18 +3617,61 @@ int main (int argc, char** argv)
             okUi = okUi && waitForRecording (4000);
             feed (speech, 0, extraSpeechSamples);
             pump (80);
-            snap ("ui_guided_speech.png");
+            auto* stopAndUse = findButton ("Stop & Use");
+            auto* finishSpeech = findButton ("Done (Finish Take)");
+            auto* skipTake = findButton ("Skip Take");
+            auto* retakeNoise = findButton ("Retake Noise");
+            auto* retakeSpeech = findButton ("Retake Speech");
+            auto* captureLoud = findButton ("Capture Loud");
+            auto* skipLoud = findButton ("Skip Loud / Analyze");
+            const bool recordingActionsMatch = stopAndUse != nullptr && stopAndUse->isVisible()
+                && finishSpeech != nullptr && finishSpeech->isVisible()
+                && skipTake != nullptr && skipTake->isVisible() && ! skipTake->isEnabled()
+                && retakeNoise != nullptr && retakeNoise->isVisible() && ! retakeNoise->isEnabled()
+                && retakeSpeech != nullptr && retakeSpeech->isVisible() && ! retakeSpeech->isEnabled()
+                && captureLoud != nullptr && captureLoud->isVisible() && ! captureLoud->isEnabled()
+                && skipLoud != nullptr && skipLoud->isVisible() && ! skipLoud->isEnabled()
+                && stopAndUse->getY() == finishSpeech->getY()
+                && finishSpeech->getY() == skipTake->getY()
+                && stopAndUse->getBottom() < retakeNoise->getY()
+                && retakeNoise->getY() == retakeSpeech->getY()
+                && retakeSpeech->getY() == captureLoud->getY()
+                && captureLoud->getY() == skipLoud->getY();
+            okUi = okUi && recordingActionsMatch && snap ("ui_guided_speech.png");
+            uiEd->setSize (1344, 756);
+            pump (30);
+            const bool referenceSpeechSnapshotSaved = snap ("ui_guided_reference_1344x756.png");
+            uiEd->setSize (800, 640);
+            pump (30);
+            const bool compactSpeechSnapshotSaved = snap ("ui_guided_compact_800x640.png");
+            uiEd->setSize (880, 1040);
+            pump (30);
+            okUi = okUi && referenceSpeechSnapshotSaved && compactSpeechSnapshotSaved;
             feed (speech, (int) speech.size() / 2, (int) speech.size());
             // Going past the old 8-second timer should still leave the speech take open.
             feed (speech, 0, (int) speech.size() / 2);
             pump (80);
-            okUi = okUi && uiProc->isCalRecording() && click ("Done");
+            okUi = okUi && uiProc->isCalRecording() && click ("Done (Finish Take)");
             feed (speech, 0, block);
             pump (120);
 
-            // Step 3: Optional loud take prep modal -> Ready -> countdown -> recording.
-            okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr
-                        && findButton ("Skip")->isEnabled();
+            // Step 3: Manage stored takes, then choose the optional loud take.
+            okUi = okUi && findButton ("Retake Noise") != nullptr
+                        && findButton ("Retake Speech") != nullptr
+                        && findButton ("Capture Loud") != nullptr
+                        && findButton ("Skip Loud / Analyze") != nullptr;
+            okUi = okUi && snap ("ui_guided_step3_take-management.png");
+            uiEd->setSize (1344, 756);
+            pump (30);
+            const bool referenceTakeManagementSnapshotSaved = snap ("ui_guided_take_management_reference_1344x756.png");
+            uiEd->setSize (800, 640);
+            pump (30);
+            const bool compactTakeManagementSnapshotSaved = snap ("ui_guided_take_management_800x640.png");
+            uiEd->setSize (880, 1040);
+            pump (30);
+            okUi = okUi && referenceTakeManagementSnapshotSaved && compactTakeManagementSnapshotSaved;
+            okUi = okUi && click ("Capture Loud");
+            okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr;
             snap ("ui_guided_step3_prep.png");
             okUi = okUi && click ("Ready");
             okUi = okUi && waitForRecording (4000);
@@ -3054,14 +3683,14 @@ int main (int argc, char** argv)
             {
                 pump (25);
                 if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
-                    && findButton ("Set up mic") != nullptr)
+                    && findButton ("Calibrate") != nullptr)
                     break;
             }
             pump (100);
             snap ("ui_guided_done.png");
             const bool analyzed = uiProc->hasSession()
                                   && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
-                                  && findButton ("Set up mic") != nullptr;
+                                  && findButton ("Calibrate") != nullptr;
             // Recalibrate from the stored takes only (no capture), through the header button.
             auto* recalBtn = findButton ("Recalibrate");
             const bool recalEnabled = recalBtn != nullptr && recalBtn->isEnabled();
@@ -3070,13 +3699,13 @@ int main (int argc, char** argv)
             {
                 pump (25);
                 if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
-                    && findButton ("Set up mic") != nullptr)
+                    && findButton ("Calibrate") != nullptr)
                     break;
             }
             pump (80);
             const bool recalDone = uiProc->hasSession()
                                    && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
-                                   && findButton ("Set up mic") != nullptr;
+                                   && findButton ("Calibrate") != nullptr;
             std::printf ("UI guided walk: clicks=%d analyzed=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
                          okUi ? 1 : 0, analyzed ? 1 : 0, recalEnabled ? 1 : 0, recalClicked ? 1 : 0,
                          recalDone ? 1 : 0);

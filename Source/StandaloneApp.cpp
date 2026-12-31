@@ -137,12 +137,12 @@ public:
             : snapshot.inputDb > -70.0f ? amber : dim;
         const auto outputStatus = snapshot.micMuted ? "Mic output is muted"
             : snapshot.inputDb > -70.0f && snapshot.outputDb > -78.0f ? "Processed signal is flowing"
-            : snapshot.inputDb > -70.0f ? "Input detected · output is quiet; check the gate"
+            : snapshot.inputDb > -70.0f ? "Input detected" + juce::String::fromUTF8 (" \xC2\xB7 ") + "output is quiet; check the gate"
             : "Waiting for microphone signal";
         const auto routeText = snapshot.cableRoute ? "VB-CABLE route active" : "VB-CABLE is not the selected output";
         drawMeterCard (g, { 20, 192, getWidth() - 40, 100 }, card, border, white, secondary, dim,
                        "2  PROCESSED TURDPOLISH OUTPUT",
-                       deviceLabel (snapshot.outputDevice, "No output selected") + "  ·  " + routeText,
+                       deviceLabel (snapshot.outputDevice, "No output selected") + juce::String::fromUTF8 ("  \xC2\xB7  ") + routeText,
                        snapshot.outputDb, outputStatus, outputStatusColour, green, orange);
 
         const juce::Rectangle<int> receiver (20, 302, getWidth() - 40, 96);
@@ -170,7 +170,7 @@ public:
         g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
         const juce::String footer = snapshot.cableRoute
             ? "TurdPolish is routed to VB-CABLE. Start speaking and watch both meters."
-            : "Use Set up VB-CABLE, or choose CABLE Input in Options → Audio/MIDI Settings.";
+            : "Use Set up VB-CABLE, or choose CABLE Input in Options -> Audio/MIDI Settings.";
         g.drawFittedText (footer, 22, 406, getWidth() - 44, 28, juce::Justification::centredLeft, 2);
     }
 
@@ -249,10 +249,12 @@ private:
 class TurdPolishTray final : public WindowsTrayIcon
 {
 public:
+    using PresetPins = std::array<juce::String, 2>;
     std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute;
     std::function<void (juce::String, juce::String)> switchPinnedPresets;
     std::function<juce::String()> getCurrentPresetName;
     std::function<void()> saveSettings;
+    std::function<void (PresetPins)> onPinnedPresetSlotsChanged;
 
     TurdPolishTray ()
     {
@@ -312,6 +314,14 @@ public:
         });
     }
 
+    PresetPins getPresetPins() const { return presetPins; }
+
+    void setPresetPinsFromEditor (PresetPins pins)
+    {
+        presetPins = std::move (pins);
+        persistPresetPins();
+    }
+
 private:
     static constexpr int firstShortcutItem = 20;
     static constexpr int firstPresetPinItem = 30;
@@ -343,6 +353,16 @@ private:
                                        : "Missing user preset";
         }
         return "Preset unavailable";
+    }
+
+    void persistPresetPins()
+    {
+        if (settings != nullptr)
+        {
+            settings->setValue ("presetSwitchFirst", presetPins[0]);
+            settings->setValue ("presetSwitchSecond", presetPins[1]);
+        }
+        if (saveSettings) saveSettings();
     }
 
     static juce::String keyName (UINT key)
@@ -461,12 +481,9 @@ private:
             if (safe->presetPins[1 - index] == found->second)
                 safe->presetPins[1 - index] = safe->presetPins[index];
             safe->presetPins[index] = found->second;
-            if (safe->settings != nullptr)
-            {
-                safe->settings->setValue (index == 0 ? "presetSwitchFirst" : "presetSwitchSecond", safe->presetPins[index]);
-                safe->settings->setValue (index == 0 ? "presetSwitchSecond" : "presetSwitchFirst", safe->presetPins[1 - index]);
-            }
-            if (safe->saveSettings) safe->saveSettings();
+            safe->persistPresetPins();
+            if (safe->onPinnedPresetSlotsChanged)
+                safe->onPinnedPresetSlotsChanged (safe->presetPins);
         });
     }
 
@@ -802,13 +819,19 @@ public:
         tray->toggleMute = [this] { toggleLiveMic(); };
         tray->switchPinnedPresets = [this] (juce::String first, juce::String second)
             { switchPinnedPresets (first, second); };
+        tray->onPinnedPresetSlotsChanged = [this] (TurdPolishTray::PresetPins pins)
+        {
+            if (window != nullptr)
+                if (auto* p = dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor()))
+                    p->setPinnedPresetSlots (std::move (pins));
+        };
         tray->getCurrentPresetName = [this]
         {
             if (window == nullptr || window->getAudioProcessor() == nullptr) return juce::String ("Unknown");
             auto* p = dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor());
             if (p == nullptr) return juce::String ("Unknown");
             auto name = p->getActivePresetName();
-            if (p->isActivePresetModified()) name += " · Modified";
+            if (p->isActivePresetModified()) name += juce::String::fromUTF8 (" \xC2\xB7 ") + "Modified";
             return name;
         };
         if (! smokeTest) tray->initialiseShortcuts (settings);
@@ -879,6 +902,15 @@ private:
     {
         processor = dynamic_cast<StandaloneMonitorControl*> (window->getAudioProcessor());
         if (processor == nullptr) return;
+
+        if (auto* p = dynamic_cast<TurdPolishAudioProcessor*> (processor))
+        {
+            if (tray != nullptr) p->setPinnedPresetSlots (tray->getPresetPins());
+            p->pinnedPresetSlotsChanged = [this] (TurdPolishAudioProcessor::PinnedPresetSlots pins)
+            {
+                if (tray != nullptr) tray->setPresetPinsFromEditor (std::move (pins));
+            };
+        }
 
         processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
         processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });

@@ -376,6 +376,7 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
             apvts.addParameterListener (ranged->getParameterID(), this);
+    setChainMembershipFromEnabledState();
     analysisJob = std::make_shared<AnalysisJob>();
 }
 
@@ -418,8 +419,14 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     gate.prepare (sampleRate, maxCh);
     gateReleaseLink.prepare (samplesPerBlock);
     denoiser.prepare (sampleRate);
+    matchedGate.prepare (sampleRate, maxCh);
+    matchedGateReleaseLink.prepare (samplesPerBlock);
+    matchedDenoiser.prepare (sampleRate);
     if (hasCalibrationProfile)
+    {
         denoiser.setNoiseProfile (savedNoisePsd);
+        matchedDenoiser.setNoiseProfile (savedNoisePsd);
+    }
     eq.prepare (sampleRate, maxCh);
     dynamicEq.prepare (sampleRate, maxCh);
     rider.prepare (sampleRate);
@@ -493,7 +500,7 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     liveInputWritePos.store (0, std::memory_order_relaxed);
     liveInputFilled.store (0, std::memory_order_relaxed);
     silentSamples = 0;
-    inputSilent.store (false);
+    inputSilent.store (true);
     dynamicsWritten.store (0, std::memory_order_relaxed);
     dynamicsSampleCount = 0;
     dynamicsFrameSamples = std::max (1, (int) std::round (sampleRate * .02));
@@ -638,9 +645,16 @@ void TurdPolishAudioProcessor::timerCallback()
         stopTimer();
 }
 
-void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
+void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float newValue)
 {
     parameterRevision.fetch_add (1, std::memory_order_relaxed);
+    if (newValue > 0.5f)
+        for (int module = 0; module < turdpolish::moduleCount; ++module)
+            if (parameterID == turdpolish::moduleEnabledId (module))
+            {
+                setModuleInserted (module, true);
+                break;
+            }
     const bool transport = parameterID == pid::monitorEnabled || parameterID == pid::compareDry
         || parameterID == pid::compareMatch || parameterID == pid::liveBypass;
     if (! transport && activePresetKnown.load (std::memory_order_acquire)
@@ -685,8 +699,39 @@ void TurdPolishAudioProcessor::resetToDefaults()
             ranged->setValueNotifyingHost (ranged->getDefaultValue());
             ranged->endChangeGesture();
         }
+    setChainMembershipFromEnabledState();
     applyingPreset.store (false, std::memory_order_release);
     setActivePresetName ("Custom", false, "custom");
+}
+
+void TurdPolishAudioProcessor::setModuleInserted (int module, bool inserted) noexcept
+{
+    if (! juce::isPositiveAndBelow (module, turdpolish::moduleCount)) return;
+    if (module == (int) turdpolish::Module::limiter) inserted = true;
+    const uint32_t bit = uint32_t { 1 } << module;
+    uint32_t before = chainMembershipMask.load (std::memory_order_relaxed);
+    uint32_t after = 0;
+    do
+    {
+        after = inserted ? (before | bit) : (before & ~bit);
+        after |= uint32_t { 1 } << (int) turdpolish::Module::limiter;
+        if (before == after) return;
+    }
+    while (! chainMembershipMask.compare_exchange_weak (before, after, std::memory_order_release,
+                                                         std::memory_order_relaxed));
+    parameterRevision.fetch_add (1, std::memory_order_relaxed);
+    if (activePresetKnown.load (std::memory_order_acquire) && ! applyingPreset.load (std::memory_order_acquire))
+        activePresetModified.store (true, std::memory_order_release);
+}
+
+void TurdPolishAudioProcessor::setChainMembershipFromEnabledState() noexcept
+{
+    uint32_t mask = uint32_t { 1 } << (int) turdpolish::Module::limiter;
+    for (int module = 0; module < turdpolish::moduleCount; ++module)
+        if (const auto* value = apvts.getRawParameterValue (turdpolish::moduleEnabledId (module));
+            value != nullptr && value->load (std::memory_order_relaxed) > 0.5f)
+            mask |= uint32_t { 1 } << module;
+    chainMembershipMask.store (mask, std::memory_order_release);
 }
 
 void TurdPolishAudioProcessor::applyAutoValues (const AutoValues& av)
@@ -699,6 +744,7 @@ void TurdPolishAudioProcessor::setNoiseProfile (const std::array<float, 513>& ps
     savedNoisePsd = psd;
     hasCalibrationProfile = true;
     denoiser.setNoiseProfile (psd);
+    matchedDenoiser.setNoiseProfile (psd);
 }
 
 void TurdPolishAudioProcessor::requestCalibrationStart (CalibrationTake take, bool finishSpeechManually)
@@ -866,6 +912,7 @@ void TurdPolishAudioProcessor::commitCalibrationResult (const CalibrationResult&
         setParam (pid::compareDry, 0.0f);
         setParam (pid::compareMatch, 0.0f);
         denoiser.setNoiseProfile (result.noisePsd);
+        matchedDenoiser.setNoiseProfile (result.noisePsd);
 
         // The calibration takes double as the first A/B session: the raw noise + speech
         // (+ loud) sequence rendered through the freshly calibrated chain, ready to audition.
@@ -2149,16 +2196,16 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             buffer.setSample (c, n, buffer.getSample (c, n) * g);
     }
 
-    const auto* gateClosing = processInputModules (buffer, numSamples, effective,
-                                                   gate, gateReleaseLink, denoiser, speechEffects);
-
     // Keep the calibrated chain running independently, even during a match.
-    // Its filter, compressor and limiter histories remain untouched by the overlay.
+    // Its processor histories remain untouched by the overlay.
     juce::AudioBuffer<float> matchedView;
     if (referenceActive)
     {
         if (! matchedWasActive)
         {
+            matchedGate.copyStateFrom (gate);
+            matchedGateReleaseLink.copyStateFrom (gateReleaseLink);
+            matchedDenoiser.copyStateFrom (denoiser);
             matchedEq = eq;
             matchedDynamicEq = dynamicEq;
             matchedRider = rider;
@@ -2177,17 +2224,19 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         matchedView.setDataToReferTo (matchedBuffer.getArrayOfWritePointers(), numCh, numSamples);
     }
     matchedWasActive = referenceActive;
-    auto processVoice = [numSamples, gateClosing] (juce::AudioBuffer<float>& audio, const ChainParams& p,
-                                                    AutoEq& e, DynamicEq& dyn, Compressor& c, DeEsser& d,
-                                                    GainRider& r, PitchCorrector& pc, VoiceFx& fx,
-                                                    std::array<SpeechEffects, 4>& speech, RoomReverb& room)
+    auto processVoice = [numSamples] (juce::AudioBuffer<float>& audio, const ChainParams& p,
+                                      SpeechGate& g, GateReleaseLink& link, SpectralDenoiser& nr,
+                                      AutoEq& e, DynamicEq& dyn, Compressor& c, DeEsser& d,
+                                      GainRider& r, PitchCorrector& pc, VoiceFx& fx,
+                                      std::array<SpeechEffects, 4>& speech, RoomReverb& room)
     {
-        processOrderedVoice (audio, numSamples, p, e, dyn, c, d, gateClosing);
-        processFinishingModules (audio, numSamples, p, speech, r, pc, fx, room);
+        processOrderedChain (audio, numSamples, p, g, link, nr, e, dyn, c, d, speech, r, pc, fx, room);
     };
-    processVoice (buffer, base, eq, dynamicEq, compressor, deEsser, rider, pitch, voiceFx, speechEffects, reverb);
+    processVoice (buffer, base, gate, gateReleaseLink, denoiser,
+                  eq, dynamicEq, compressor, deEsser, rider, pitch, voiceFx, speechEffects, reverb);
     if (referenceActive)
-        processVoice (matchedView, effective, matchedEq, matchedDynamicEq, matchedCompressor, matchedDeEsser,
+        processVoice (matchedView, effective, matchedGate, matchedGateReleaseLink, matchedDenoiser,
+                      matchedEq, matchedDynamicEq, matchedCompressor, matchedDeEsser,
                       matchedRider, matchedPitch, matchedVoiceFx, matchedSpeechEffects, matchedReverb);
 
     // ---- output trim ----
@@ -2409,6 +2458,7 @@ void TurdPolishAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("activePresetName", activePresetName, nullptr);
     state.setProperty ("activePresetId", activePresetId, nullptr);
     state.setProperty ("activePresetModified", activePresetModified.load (std::memory_order_acquire), nullptr);
+    state.setProperty ("chainMembership", (int) chainMembershipMask.load (std::memory_order_acquire), nullptr);
 
     juce::MemoryBlock psdBlock (savedNoisePsd.data(), sizeof (float) * savedNoisePsd.size());
     if (hasCalibrationProfile)
@@ -2493,6 +2543,7 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
     set (pid::reverbSize, preset.reverbSize); set (pid::reverbMix, preset.reverbMix);
     set (pid::singingEnabled, preset.singing ? 1.0f : 0.0f);
     set (pid::singingMix, preset.singingMix);
+    setChainMembershipFromEnabledState();
     applyingPreset.store (false, std::memory_order_release);
     setActivePresetName (preset.name, false, turdpolish::factoryPresetId (index));
     return true;
@@ -2704,6 +2755,19 @@ bool TurdPolishAudioProcessor::applyNextPinnedPreset (const juce::String& first,
     return applyPresetId (next, error);
 }
 
+void TurdPolishAudioProcessor::setPinnedPresetSlot (int slot, juce::String id)
+{
+    if (! juce::isPositiveAndBelow (slot, (int) pinnedPresetIds.size()) || id.trim().isEmpty())
+        return;
+    id = id.trim();
+    const int other = 1 - slot;
+    if (pinnedPresetIds[(size_t) other] == id)
+        pinnedPresetIds[(size_t) other] = pinnedPresetIds[(size_t) slot];
+    pinnedPresetIds[(size_t) slot] = std::move (id);
+    if (pinnedPresetSlotsChanged)
+        pinnedPresetSlotsChanged (pinnedPresetIds);
+}
+
 void TurdPolishAudioProcessor::setActivePresetName (juce::String name, bool modified, juce::String id)
 {
     activePresetName = name.trim().isNotEmpty() ? name.trim() : juce::String ("Custom");
@@ -2736,6 +2800,10 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
     const juce::String restoredPresetName = state.getProperty ("activePresetName", "Custom").toString();
     const juce::String restoredPresetId = state.getProperty ("activePresetId", "custom").toString();
     const bool restoredPresetModified = (bool) state.getProperty ("activePresetModified", false);
+    const bool hasRestoredMembership = state.hasProperty ("chainMembership");
+    constexpr uint32_t validMembershipMask = (uint32_t { 1 } << turdpolish::moduleCount) - 1;
+    const uint32_t restoredMembership = (uint32_t) (int) state.getProperty ("chainMembership", 0)
+                                      & validMembershipMask;
 
     referenceEpoch->fetch_add (1);
     referenceSnapshot.publish (nullptr);
@@ -2761,6 +2829,11 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
     applyingPreset.store (true, std::memory_order_release);
     apvts.replaceState (state);
     applyingPreset.store (false, std::memory_order_release);
+    if (hasRestoredMembership)
+        chainMembershipMask.store (restoredMembership | (uint32_t { 1 } << (int) turdpolish::Module::limiter),
+                                   std::memory_order_release);
+    else
+        setChainMembershipFromEnabledState();
     setActivePresetName (restoredPresetName, restoredPresetModified, restoredPresetId);
 
     // A missing or malformed profile must also clear the live denoiser.
@@ -2768,6 +2841,7 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
     hasCalibrationProfile = false;
     savedSummary = {};
     denoiser.setNoiseProfile (savedNoisePsd);
+    matchedDenoiser.setNoiseProfile (savedNoisePsd);
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
         latestResult.reset();
@@ -2787,6 +2861,7 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
             hasCalibrationProfile = true;
             savedSummary = summary;
             denoiser.setNoiseProfile (savedNoisePsd);
+            matchedDenoiser.setNoiseProfile (savedNoisePsd);
 
             auto rr = std::make_shared<CalibrationResult>();
             rr->valid = true;

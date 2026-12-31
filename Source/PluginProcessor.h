@@ -2,7 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -26,6 +28,8 @@ class TurdPolishAudioProcessor : public juce::AudioProcessor,
                                private juce::Timer
 {
 public:
+    using PinnedPresetSlots = std::array<juce::String, 2>;
+
     TurdPolishAudioProcessor();
     ~TurdPolishAudioProcessor() override;
 
@@ -70,6 +74,10 @@ public:
     bool applyPresetId (const juce::String& id, juce::String& error);
     bool applyNextPinnedPreset (const juce::String& first, const juce::String& second,
                                 juce::String& error);
+    PinnedPresetSlots getPinnedPresetSlots() const { return pinnedPresetIds; }
+    void setPinnedPresetSlots (PinnedPresetSlots slots) { pinnedPresetIds = std::move (slots); }
+    void setPinnedPresetSlot (int slot, juce::String id);
+    std::function<void (PinnedPresetSlots)> pinnedPresetSlotsChanged;
     juce::String getActivePresetName() const { return activePresetName; }
     juce::String getActivePresetId() const { return activePresetId; }
     bool isActivePresetModified() const noexcept { return activePresetModified.load (std::memory_order_acquire); }
@@ -77,6 +85,13 @@ public:
     void resetToDefaults(); // Message thread. Keeps the calibrated noise profile.
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
+    bool isModuleInserted (int module) const noexcept
+    {
+        return juce::isPositiveAndBelow (module, turdpolish::moduleCount)
+            && (chainMembershipMask.load (std::memory_order_acquire) & (uint32_t { 1 } << module)) != 0;
+    }
+    void setModuleInserted (int module, bool inserted) noexcept;
+    void setChainMembershipFromEnabledState() noexcept;
 
     // Standalone-only local playback mirror. The callback is owned by StandaloneApp and
     // only called from the message thread when the UI toggle changes.
@@ -271,6 +286,7 @@ public:
     std::vector<float> getLiveSessionWaveformMinMax (int buckets) const;
     /** Bumped whenever the session buffers are replaced or re-rendered (UI cache key). */
     int getSessionGeneration() const noexcept { return sessionGeneration.load(); }
+    unsigned long long getSessionSourceGeneration() const noexcept { return sessionSourceGeneration.load(); }
     /** Gain applied to the raw (Before) side when A/B level matching is on (RMS-matched to wet). */
     float getSessionMatchGain() const;
     /** Gain applied to the processed (After) side when A/B level matching is on (trim shared with Before). */
@@ -432,9 +448,11 @@ private:
     std::atomic<bool> guidedCalibrationUiBusy { false };
     juce::String activePresetName { "Custom" };
     juce::String activePresetId { "custom" };
+    PinnedPresetSlots pinnedPresetIds {{ "factory:3", "factory:4" }};
     std::atomic<bool> activePresetModified { false };
     std::atomic<bool> activePresetKnown { false };
     std::atomic<bool> applyingPreset { false };
+    std::atomic<uint32_t> chainMembershipMask { uint32_t { 1 } << (int) turdpolish::Module::limiter };
 
     // Background session re-render (parameter edits) and WAV save; shared with detached threads.
     struct SessionRefreshJob
@@ -474,6 +492,9 @@ private:
     turdpolish::SpeechGate gate;
     turdpolish::GateReleaseLink gateReleaseLink;
     turdpolish::SpectralDenoiser denoiser;
+    turdpolish::SpeechGate matchedGate;
+    turdpolish::GateReleaseLink matchedGateReleaseLink;
+    turdpolish::SpectralDenoiser matchedDenoiser;
     turdpolish::AutoEq eq;
     turdpolish::DynamicEq dynamicEq;
     turdpolish::GainRider rider;
@@ -564,7 +585,7 @@ private:
     std::atomic<int> liveInputWritePos { 0 };
     std::atomic<int> liveInputFilled { 0 };
     int silentSamples = 0;
-    std::atomic<bool> inputSilent { false };
+    std::atomic<bool> inputSilent { true };
 
     // Audio-thread writer, message-thread reader. One frame per 20 ms.
     struct AtomicDynamicsFrame

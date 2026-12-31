@@ -6,7 +6,9 @@ This is a static product site. Open `index.html` directly or serve this director
 
 Create a separate Vercel project with the **Other** framework preset. Set the root directory to `website` if importing the TurdPolish repository. Leave the build command empty and serve the root directory. For a CLI deployment, run `vercel` from this directory, then `vercel --prod` when ready to publish.
 
-The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. Processor captures show the default chain or a selected processor. The preset capture shows the current-preset card and active effects. The console capture uses synthetic test audio. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
+The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. Processor captures show the current console with a selected processor. The preset capture shows the preset chooser, quick-switch slots, Session Audition, and processor controls. The main console capture uses synthetic test audio.
+
+The Product News cards live in `index.html`. Update their copy and status labels when sharing recent changes or work in progress. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
 
 ## Public project metrics
 
