@@ -8,7 +8,7 @@ Keep this directory as the Vercel project root. Run the website checks with `nod
 
 The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. Processor captures show the current console with a selected processor. The preset capture shows the preset chooser, two quick-switch slots, Session Audition, and processor controls. The main console capture uses synthetic test audio.
 
-The journal entries live in `index.html` after the download section. Each entry has a date or status, a detailed description, and concrete feature notes. Update the posts as work ships or priorities change. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
+The customer-facing news cards live in `index.html` after the download section. Each card highlights a user benefit with a category tag and date. Update the cards as new features and improvements release. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
 
 ## Public project metrics
 

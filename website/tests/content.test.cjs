@@ -26,7 +26,20 @@ test('all local image references and module tabs have matching assets', () => {
   assert.deepEqual(Object.values(modules).map(module => module.title).sort(), appNames.sort());
 });
 
-test('product updates are detailed blog posts at the end of the page', () => {
+test('hero and setup section emphasize few-click installation and simplicity', () => {
+  const hero = html.slice(html.indexOf('id="top"'), html.indexOf('class="capabilities"'));
+  assert.match(hero, /in a few clicks/i);
+  const setupIndex = html.indexOf('id="how-it-works"');
+  const featuresIndex = html.indexOf('id="features"');
+  assert.ok(setupIndex > 0 && setupIndex < featuresIndex);
+  const setup = html.slice(setupIndex, featuresIndex);
+  assert.match(setup, /Run one Windows installer/);
+  assert.match(setup, /configures the virtual microphone route automatically/);
+  assert.match(setup, /keeps.*speakers|keeping your Windows speakers/i);
+  assert.match(setup, /Click Calibrate/);
+});
+
+test('news section presents customer-facing highlights without dev-log notes', () => {
   assert.match(html, /href="#updates"/);
   const updatesIndex = html.indexOf('id="updates"');
   const downloadIndex = html.indexOf('id="download"');
@@ -34,20 +47,20 @@ test('product updates are detailed blog posts at the end of the page', () => {
   assert.ok(downloadIndex < updatesIndex && updatesIndex < footerIndex);
   const updates = html.slice(updatesIndex, footerIndex);
   assert.match(updates, /aria-labelledby="updates-title"/);
-  assert.match(updates, /TURDPOLISH JOURNAL/);
-  assert.equal((updates.match(/<article class="update-post/g) || []).length, 4);
-  assert.match(updates, /Session audition includes playback, looping, Before\/After comparison, and WAV load\/save controls/i);
-  assert.match(updates, /Cleanup, Tone &amp; Dynamics, Creative, and Safety/);
-  assert.match(updates, /numbered quick-switch slots/);
+  assert.equal((updates.match(/<article class="news-card">/g) || []).length, 3);
+  assert.match(updates, /virtual mic setup/i);
   assert.match(updates, /Ctrl<\/kbd>\+<kbd>Alt/);
-  assert.match(updates, /Sound controls disclosure and processor-chain keyboard\/scroll access/);
+  assert.match(updates, /Before &amp; After/i);
+  for (const phrase of ['Product notes, with the details', 'TURDPOLISH JOURNAL', 'UI AUDIT', 'UI test run', 'Next checks']) {
+    assert.ok(!html.includes(phrase), `Unexpected dev-log copy: ${phrase}`);
+  }
 });
 
 test('presets and quick switch describe saved configurations', () => {
   assert.match(html, /href="#presets-and-effects"/);
   assert.match(html, /id="presets-and-effects"/);
-  const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="presets-and-effects"'));
-  const presets = html.slice(html.indexOf('id="presets-and-effects"'), html.indexOf('id="how-it-works"'));
+  const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="video"'));
+  const presets = html.slice(html.indexOf('id="presets-and-effects"'), html.indexOf('id="download"'));
   for (const key of ['pitch', 'voice-fx', 'reverb']) {
     assert.match(chain, new RegExp(`aria-controls="chain-panel"[^>]*data-module="${key}"`));
   }
