@@ -10,6 +10,7 @@ on:
     paths:
       - 'website/**'
       - '.github/workflows/website-tests.yml'
+  workflow_dispatch:
 
 jobs:
   test:
@@ -20,3 +21,49 @@ jobs:
         with:
           node-version: 22
       - run: node --test website/tests/*.test.cjs
+
+  deploy:
+    needs: test
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: website-vercel-production
+      cancel-in-progress: false
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID || 'team_77c6VHZuSY3pkuvoja6ifUsW' }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID || vars.VERCEL_PROJECT_ID || 'prj_ZP59ZyLELwIMQnMOIgQU4c8edP7u' }}
+    steps:
+      - name: Check VERCEL_TOKEN secret
+        id: check_token
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::notice::Skipping Vercel production deploy because VERCEL_TOKEN is not configured in repository secrets."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check_token.outputs.enabled == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check_token.outputs.enabled == 'true'
+        with:
+          node-version: 22
+
+      - name: Install pinned Vercel CLI
+        if: steps.check_token.outputs.enabled == 'true'
+        run: npm install --global vercel@69.10.0
+
+      - name: Pull Vercel production environment
+        if: steps.check_token.outputs.enabled == 'true'
+        run: vercel pull --yes --environment=production --cwd website
+
+      - name: Build production bundle
+        if: steps.check_token.outputs.enabled == 'true'
+        run: vercel build --prod --cwd website
+
+      - name: Deploy prebuilt output to production
+        if: steps.check_token.outputs.enabled == 'true'
+        run: vercel deploy --prebuilt --prod --yes --cwd website

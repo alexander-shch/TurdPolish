@@ -1,25 +1,25 @@
 # TurdPolish
 
-TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, speech cleanup, visual EQ, dynamics, optional pitch correction, voice effects, reverb, a singing layer and a limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording. Factory and user presets share one pool, with import and export for sharing processing settings.
+TurdPolish is an all-in-one, 15-processor microphone console for VST3 and AU hosts, with a Windows standalone app and optional VB-CABLE virtual mic routing. Its horizontal signal chain starts with 6 core processors (**Gate**, **Denoise**, **EQ**, **Compressor**, **De-Esser**, and the pinned **Limiter**) and lets you insert 9 optional cleanup, tone, and creative processors from the **+** menu, reorder modules across groups by dragging, and toggle bypass independently of chain membership. Run 3-take guided calibration (room noise, normal speech, and an optional loud take), audition **Before & After** in Session Audition, use Reference Match against a clean sample, and switch between two favorites from one unified factory/user preset pool with **Ctrl+Alt+F11**.
 
 ## Screenshots
 
-![TurdPolish with the active preset and effects summary above the Sound controls disclosure](docs/screenshots/standalone.png)
+![TurdPolish voice console with header controls, Session Audition, live meters, calibration metrics, and horizontal processing chain](docs/screenshots/standalone.png)
 
 <details>
-<summary>Analyzer and processor screenshots</summary>
+<summary>Session Audition and processor screenshots</summary>
 
-### Analyze & compare
+### Session Audition & live dynamics
 
-![Expanded analyzer showing Before and After controls, gate and compressor traces, and captured calibration readings](docs/screenshots/analyze-and-compare.png)
+![Session Audition playback with Before and After controls, level match, calibration cards, live meters, and horizontal chain](docs/screenshots/analyze-and-compare.png)
 
 ### Gate with lookahead
 
-![Gate panel with threshold, range, hold, release, and lookahead controls](docs/screenshots/gate.png)
+![Gate inspector with threshold, hysteresis, range, attack, hold, release, lookahead, and sidechain HPF controls](docs/screenshots/gate.png)
 
 ### Denoise
 
-![Denoise panel with the noise reduction amount control](docs/screenshots/denoise.png)
+![Denoise inspector with noise mode selection and reduction amount control](docs/screenshots/denoise.png)
 
 ### Visual EQ with frequency zones
 
@@ -27,23 +27,23 @@ TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a s
 
 ### Compressor
 
-![Compressor panel comparing the original input, compressed signal, and final output after makeup gain](docs/screenshots/compressor.png)
+![Compressor inspector comparing the original input, compressed signal, and final output after makeup gain](docs/screenshots/compressor.png)
 
 ### De-Esser
 
-![De-esser panel with frequency, threshold, ratio, and maximum reduction controls](docs/screenshots/de-esser.png)
+![De-Esser inspector with attenuation graph above frequency, threshold, ratio, and maximum reduction controls](docs/screenshots/de-esser.png)
 
 ### Reverb
 
-![Reverb panel with Size and Dry/Wet sliders](docs/screenshots/reverb.png)
+![Reverb inspector with Size and Dry/Wet sliders](docs/screenshots/reverb.png)
 
 ### Limiter
 
-![Limiter panel with the output ceiling control](docs/screenshots/limiter.png)
+![Limiter inspector with the output ceiling control](docs/screenshots/limiter.png)
 
 ### Global input and output trim
 
-![Global panel with separate Input Trim and Output Trim controls](docs/screenshots/global.png)
+![Global panel with separate Input Trim and Output Trim controls alongside the horizontal chain](docs/screenshots/global.png)
 
 </details>
 

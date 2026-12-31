@@ -24,6 +24,13 @@
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 8.6c0 4.4-8.8 10-8.8 10s-8.8-5.6-8.8-10a4.8 4.8 0 0 1 8.8-2.7 4.8 4.8 0 0 1 8.8 2.7Z"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.2 2.9 7.9 7 9 4.1-1.1 7-4.8 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><path d="M4 7h6l4 10h6"/><path d="m17 14 3 3-3 3"/><circle cx="4" cy="7" r="2"/></symbol>
+    <symbol id="i-tray" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   </svg>
   <header class="site-header">
     <div class="shell header-inner">
@@ -32,9 +39,8 @@
       <nav id="navigation" aria-label="Main navigation">
         <a href="#how-it-works">Easy setup</a>
         <a href="#features">Features</a>
-        <a href="#video">Video</a>
         <a href="#presets-and-effects">Presets &amp; effects</a>
-        <a href="#updates">News</a>
+        <a href="#updates">Video &amp; news</a>
         <a href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md">Documentation</a>
         <a class="nav-support" href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg> Support</a>
         <a class="nav-download" href="#download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download</a>
@@ -51,11 +57,14 @@
           <p class="hero-description">Run one installer, click Calibrate, and start talking. TurdPolish sets up your virtual microphone automatically, tunes your sound to your room and voice, and works across Discord, calls, streams, or your audio host—no audio engineering required.</p>
           <div class="hero-actions">
             <a class="button primary download-button" data-release="installer" href="#download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span class="download-label"><strong>Windows installer</strong><small class="download-count" title="GitHub release file downloads, including repeat downloads" hidden></small></span></a>
-            <a class="button secondary-button" href="#how-it-works">See how simple it is</a>
+            <a class="button secondary-button" data-release="vst3" href="#download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>VST3 Plugin (ZIP)</span></a>
           </div>
-          <p class="support-note">Enjoying TurdPolish? <a href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer">Support updates on Ko-fi</a>.</p>
+          <div class="hero-meta-row">
+            <a class="text-link hero-audition-link" href="#audition-card">Hear 10-second Before &amp; After <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <p class="support-note">Enjoying TurdPolish? <a href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer">Support updates on Ko-fi</a>.</p>
+          </div>
           <div class="hero-visitors" hidden><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span id="hero-visitors-value"></span></div>
-          <div class="platforms"><span class="platform-label">WINDOWS BUILDS</span><span class="platform-pill">Standalone</span><span class="platform-pill">VST3</span></div>
+          <div class="platforms"><span class="platform-label">WINDOWS BUILDS</span><span class="platform-pill">Standalone</span><span class="platform-pill">VST3</span><span class="platform-pill">Windows 10/11</span></div>
         </div>
         <div class="hero-visual">
           <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
@@ -67,31 +76,194 @@
         </div>
       </div>
     </section>
-    <div class="capabilities">
-      <div class="shell capability-grid">
-        <div class="capability"><span class="cap-icon"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span><div><h2>Few-click install</h2><p>App, optional virtual mic driver, and auto-routing in one setup.</p></div></div>
-        <div class="capability"><span class="cap-icon"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg></span><div><h2>One-click calibration</h2><p>Measures your room and voice so you don’t have to dial in knobs.</p></div></div>
-        <div class="capability"><span class="cap-icon"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span><div><h2>Set once, runs quietly</h2><p>Lives in your Windows tray for Discord, calls, and streams—or loads as VST3.</p></div></div>
+    <div class="capabilities" aria-label="Key capabilities">
+      <div class="shell spec-strip">
+        <div class="spec-pill"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg><span>Standalone + VST3</span></div>
+        <div class="spec-pill"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span>VB-CABLE Auto-Route</span></div>
+        <div class="spec-pill"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg><span>3-Take Guided Calibration</span></div>
+        <div class="spec-pill"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Tray-Minimized Live DSP</span></div>
+        <div class="spec-pill"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Free &amp; Open Source</span></div>
       </div>
     </div>
     <section class="how-section" id="how-it-works">
       <div class="shell section">
         <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> SIMPLE BY DESIGN</div><h2>Install, calibrate, and you’re live.</h2><p>Most mic setups make you hunt down virtual audio drivers, patch inputs manually, and guess at thresholds. TurdPolish handles the setup in a few clicks—and keeps deeper controls tucked away until you want them.</p></div>
+
+        <div class="audition-card" id="audition-card" aria-label="Before and After voice audition">
+          <div class="audition-top">
+            <span class="audition-kicker"><i></i> LIVE AUDITION PREVIEW</span>
+            <div class="audition-switches">
+              <div class="segmented" role="group" aria-label="Compare raw or processed audio">
+                <button type="button" id="audition-before-btn" aria-pressed="false">Before</button>
+                <button type="button" id="audition-after-btn" aria-pressed="true">After</button>
+              </div>
+              <button type="button" class="match-toggle" id="audition-level-match" aria-pressed="true">
+                <span class="match-indicator" aria-hidden="true"></span>
+                <span>Level match</span>
+              </button>
+            </div>
+            <span class="audition-clip-note">Real 48 kHz voice run · 10 s</span>
+          </div>
+
+          <div class="audition-stage">
+            <div class="audition-transport">
+              <button type="button" class="audition-play" id="audition-play" aria-label="Play voice preview">
+                <svg class="icon icon-play" aria-hidden="true"><use href="#i-play"/></svg>
+                <svg class="icon icon-pause" aria-hidden="true"><use href="#i-pause"/></svg>
+              </button>
+              <span class="audition-time" id="audition-time">0:00 / 0:10</span>
+            </div>
+
+            <div class="audition-waveform" id="audition-waveform" role="slider" aria-label="Playback position" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0" tabindex="0">
+              <div class="wave-row wave-row-before" data-track="before">
+                <span class="wave-label">Raw mic &amp; room noise</span>
+                <div class="wave-bars" id="wave-bars-before" aria-hidden="true"></div>
+              </div>
+              <div class="wave-row wave-row-after is-active" data-track="after">
+                <span class="wave-label">Polished console output</span>
+                <div class="wave-bars" id="wave-bars-after" aria-hidden="true"></div>
+              </div>
+              <div class="wave-playhead" id="audition-playhead" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <p class="audition-status" id="audition-status" role="status" hidden></p>
+          <audio id="audio-before" src="assets/audition-before.mp3" preload="metadata"></audio>
+          <audio id="audio-after" src="assets/audition-after.mp3" preload="metadata"></audio>
+
+          <div class="audition-metrics" aria-label="Measured audition levels">
+            <div class="audition-metric">
+              <small>RAW INPUT</small>
+              <strong>-25.3 dBFS RMS</strong>
+            </div>
+            <div class="audition-metric">
+              <small>GATE THRESHOLD</small>
+              <strong>-48.2 dB · Lookahead</strong>
+            </div>
+            <div class="audition-metric">
+              <small>PAUSE NOISE FLOOR</small>
+              <strong class="metric-good">-63.9 → -97.1 dBFS</strong>
+            </div>
+            <div class="audition-metric">
+              <small>OUTPUT / CEILING</small>
+              <strong id="audition-output-stat">-25.3 dBFS (Level matched)</strong>
+            </div>
+          </div>
+        </div>
+
         <div class="steps">
           <article><span class="step-number">01 · INSTALL</span><h3>Run one Windows installer</h3><p>Click through one setup for the standalone app and optional VST3. Need a virtual mic driver? Setup offers VB-CABLE right inside the installer while keeping your Windows speakers and headphones untouched.</p></article>
           <article><span class="step-number">02 · AUTO-ROUTE</span><h3>Launch and pick your mic</h3><p>TurdPolish configures the virtual microphone route automatically and filters out loopback devices so you can’t create feedback. Pick the virtual mic once in Discord, Zoom, OBS, or your game.</p></article>
           <article><span class="step-number">03 · CALIBRATE &amp; GO</span><h3>Click Calibrate—or pick a preset</h3><p>Capture a few seconds of room silence and normal speech to set noise cleanup, tone, and loudness automatically. Hear Before and After on your own voice, close to the tray, and start talking.</p></article>
         </div>
-        <div class="simplicity-strip">
-          <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>Zero knob-tweaking required</strong> — Guided calibration and factory presets sound clean out of the box.</span></div>
-          <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>Speaker settings stay safe</strong> — Setup saves and restores your default Windows playback device.</span></div>
-          <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>Ready whenever you sign in</strong> — Runs quietly in the system tray with global mute and preset shortcuts.</span></div>
+
+        <div class="bento-grid" aria-label="Core workflow highlights">
+          <article class="bento-card">
+            <div class="bento-diagram diagram-calibration" aria-hidden="true">
+              <div class="cal-takes">
+                <div class="cal-take">
+                  <span class="cal-step">01</span>
+                  <strong>Room Noise · 4s</strong>
+                  <svg viewBox="0 0 100 22" preserveAspectRatio="none"><path d="M0 11h6l3-2 4 4 4-3 5 3 4-2 6 1 5-3 4 4 5-2 4 1 6-3 5 4 4-2 5 2 6-3 4 3 5-2 4 2 5-1h6" fill="none" stroke="#6B8BA4" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </div>
+                <div class="cal-take is-accent">
+                  <span class="cal-step">02</span>
+                  <strong>Normal Speech</strong>
+                  <svg viewBox="0 0 100 22" preserveAspectRatio="none"><path d="M0 11h5l3-6 4 12 4-9 4 15 4-13 4 10 4-4 4 3 5-8 4 14 4-16 4 15 4-10 4 6 4-3 5 1 4-7 4 12 4-9 4 6 3-3h4" fill="none" stroke="#F2992E" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="cal-take is-optional">
+                  <span class="cal-step">03</span>
+                  <strong>Loud Take · Optional</strong>
+                  <svg viewBox="0 0 100 22" preserveAspectRatio="none"><path d="M0 11h6l4-9 4 18 4-16 4 14 4-18 4 18 4-14 4 12 4-16 4 16 4-12 4 8 4-6 4 4 4-2h6" fill="none" stroke="#9AA2B1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="cal-chips">
+                <span><small>Room Floor</small><strong>-63.9 dBFS</strong></span>
+                <span><small>Speech</small><strong>-14.7 dBFS</strong></span>
+                <span><small>SNR</small><strong class="chip-good">49.2 dB</strong></span>
+              </div>
+            </div>
+            <div class="bento-copy">
+              <h3>3-Take Guided Calibration</h3>
+              <p>A 15-second guided flow learns your room noise, keyboard clicks, normal speech, and optional loud peaks to set cleanup, tone, and limiter headroom automatically.</p>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-diagram diagram-chain" aria-hidden="true">
+              <div class="mini-chain">
+                <span class="chain-chip is-on"><i></i>Gate</span>
+                <span class="chain-arrow">→</span>
+                <span class="chain-chip is-on"><i></i>Denoise</span>
+                <span class="chain-arrow">→</span>
+                <span class="chain-chip is-on"><i></i>EQ</span>
+                <span class="chain-plus" title="Add optional module"><svg class="icon"><use href="#i-plus"/></svg></span>
+                <span class="chain-chip is-on"><i></i>Compressor</span>
+                <span class="chain-arrow">→</span>
+                <span class="chain-chip is-on"><i></i>De-Esser</span>
+                <span class="chain-arrow">→</span>
+                <span class="chain-chip is-pinned"><i></i>Limiter <small>Pinned</small></span>
+              </div>
+              <div class="chain-callout">
+                <span class="callout-badge">+</span>
+                <span>9 optional cleanup &amp; creative modules ready at any gap</span>
+              </div>
+            </div>
+            <div class="bento-copy">
+              <h3>Horizontal Chain &amp; [+] Insertion</h3>
+              <p>Drag tabs horizontally across groups to shape your signal flow, insert optional modules from the <code>+</code> menu at any slot, and keep the Limiter pinned at the end.</p>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-diagram diagram-routing" aria-hidden="true">
+              <div class="route-flow">
+                <div class="route-node">Mic</div>
+                <span class="route-arrow">→</span>
+                <div class="route-node is-core">TurdPolish</div>
+                <span class="route-arrow">→</span>
+                <div class="route-node">VB-CABLE Virtual Mic</div>
+                <span class="route-arrow">→</span>
+                <div class="route-node is-dest">Discord / OBS / Zoom</div>
+              </div>
+              <div class="route-badges">
+                <span><svg class="icon"><use href="#i-check"/></svg>Default speakers preserved</span>
+                <span><svg class="icon"><use href="#i-check"/></svg>Loopback devices filtered</span>
+                <span><svg class="icon"><use href="#i-check"/></svg>Runs quietly in tray</span>
+              </div>
+            </div>
+            <div class="bento-copy">
+              <h3>Virtual Auto-Routing &amp; Speaker Guard</h3>
+              <p>Setup offers VB-CABLE, patches your virtual mic automatically, filters feedback-prone loopback devices, and restores your default Windows speakers and headphones.</p>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-diagram diagram-presets" aria-hidden="true">
+              <div class="preset-mock-row">
+                <span class="slot-pill is-active"><b>1</b> Clean speech</span>
+                <span class="slot-pill"><b>2</b> Singing</span>
+              </div>
+              <div class="preset-hotkey">
+                <kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>F11</kbd>
+              </div>
+              <div class="preset-status-mock">
+                <span>Preset: Custom</span>
+                <span class="modified-pill">Modified</span>
+              </div>
+            </div>
+            <div class="bento-copy">
+              <h3>Quick-Switch Presets</h3>
+              <p>Assign any two factory or saved presets to slots 1 and 2, toggle between them with a global shortcut, and share settings while keeping room profiles private.</p>
+            </div>
+          </article>
         </div>
+
         <a class="text-link" href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/INSTALLATION.md">Read the installation guide <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
     </section>
     <section class="section shell" id="features">
-      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> UNDER THE HOOD</div><h2>Simple on the surface. Full control when you want it.</h2><p>Calibration and presets dial in these processors automatically. Whenever you want to fine-tune your voice, open Sound controls to adjust any module across four clear groups, add optional processors, and reorder the chain while keeping the Limiter last.</p></div>
+      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> UNDER THE HOOD</div><h2>Simple on the surface. Full control when you want it.</h2><p>Calibration and presets dial in these processors automatically. Whenever you want to fine-tune your voice, open Sound controls to adjust any module across four clear groups, add optional processors from the + menu, and reorder the chain while keeping the Limiter last.</p></div>
       <div class="chain-stages" aria-label="Processing groups in signal order">
         <div><small>01 / CLEANUP</small><strong>Cleanup</strong><span>Gate, Denoise, Plosive Filter, De-Click, Room Echo Reduction</span></div>
         <div><small>02 / TONE</small><strong>Tone &amp; dynamics</strong><span>EQ, Dynamic EQ, Compressor, De-Esser, Gain Rider, Clarity</span></div>
@@ -102,9 +274,9 @@
         <div class="mobile-module-picker">
           <label id="mobile-module-label" for="mobile-module">Explore a processor</label>
           <select id="mobile-module" aria-controls="chain-panel">
-            <optgroup label="Cleanup"><option value="gate">Gate</option><option value="denoise">Denoise</option><option value="plosive">Plosive Filter</option><option value="de-click">De-Click</option><option value="room-echo">Room Echo Reduction</option></optgroup>
-            <optgroup label="Tone and dynamics"><option value="eq" selected>EQ</option><option value="dynamic-eq">Dynamic EQ</option><option value="compressor">Compressor</option><option value="de-esser">De-Esser</option><option value="gain-rider">Gain Rider</option><option value="clarity">Clarity</option></optgroup>
-            <optgroup label="Creative"><option value="pitch">Pitch Correction</option><option value="voice-fx">Voice FX</option><option value="reverb">Reverb</option></optgroup>
+            <optgroup label="Cleanup"><option value="gate">Gate</option><option value="denoise">Denoise</option><option value="plosive">Plosive Filter (Optional)</option><option value="de-click">De-Click (Optional)</option><option value="room-echo">Room Echo Reduction (Optional)</option></optgroup>
+            <optgroup label="Tone and dynamics"><option value="eq" selected>EQ</option><option value="dynamic-eq">Dynamic EQ (Optional)</option><option value="compressor">Compressor</option><option value="de-esser">De-Esser</option><option value="gain-rider">Gain Rider (Optional)</option><option value="clarity">Clarity (Optional)</option></optgroup>
+            <optgroup label="Creative"><option value="pitch">Pitch Correction (Optional)</option><option value="voice-fx">Voice FX (Optional)</option><option value="reverb">Reverb (Optional)</option></optgroup>
             <optgroup label="Safety"><option value="limiter">Limiter</option></optgroup>
           </select>
         </div>
@@ -120,29 +292,17 @@
           <button role="tab" id="tab-gain-rider" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="gain-rider"><span aria-hidden="true"></span>Gain Rider<small>Optional</small></button>
           <button role="tab" id="tab-clarity" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="clarity"><span aria-hidden="true"></span>Clarity<small>Optional</small></button>
           <button role="tab" id="tab-room-echo" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="room-echo"><span aria-hidden="true"></span>Room Echo Reduction<small>Optional</small></button>
-          <button role="tab" id="tab-pitch" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="pitch"><span aria-hidden="true"></span>Pitch Correction</button>
-          <button role="tab" id="tab-voice-fx" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="voice-fx"><span aria-hidden="true"></span>Voice FX</button>
-          <button role="tab" id="tab-reverb" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="reverb"><span aria-hidden="true"></span>Reverb</button>
+          <button role="tab" id="tab-pitch" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="pitch"><span aria-hidden="true"></span>Pitch Correction<small>Optional</small></button>
+          <button role="tab" id="tab-voice-fx" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="voice-fx"><span aria-hidden="true"></span>Voice FX<small>Optional</small></button>
+          <button role="tab" id="tab-reverb" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="reverb"><span aria-hidden="true"></span>Reverb<small>Optional</small></button>
           <button role="tab" id="tab-limiter" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="limiter"><span aria-hidden="true"></span>Limiter</button>
         </div>
         <div class="chain-panel" id="chain-panel" role="tabpanel" aria-labelledby="tab-eq" tabindex="0">
           <div class="panel-top"><span class="panel-kicker">MODULE / <strong id="module-number">05</strong></span><span class="panel-mark"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></span></div>
           <h3 id="module-title">EQ</h3>
           <p id="module-description">Shape the frequency balance with editable filter points and clearly labeled frequency zones.</p>
-          <p class="module-context" id="module-context">Shown in the default processing chain.</p>
+          <p class="module-context" id="module-context">Included in the default 6-module processing chain.</p>
           <div class="panel-image"><img id="module-image" src="assets/eq.png" alt="TurdPolish EQ controls in the default processing chain" width="880" height="560" loading="lazy"></div>
-        </div>
-      </div>
-    </section>
-    <section class="video-section" id="video" aria-labelledby="video-title">
-      <div class="shell video-layout">
-        <div class="video-copy">
-          <div class="eyebrow"><span class="eyebrow-line"></span> FEATURED VIDEO</div>
-          <h2 id="video-title">Watch the video.</h2>
-          <a class="text-link" href="https://youtu.be/PTLiZMXd7Ug" target="_blank" rel="noopener noreferrer">Watch on YouTube <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-        </div>
-        <div class="video-frame">
-          <iframe width="560" height="315" src="https://www.youtube.com/embed/PTLiZMXd7Ug?si=racX1006BzFDcKTi" title="TurdPolish video on YouTube" frameborder="0" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
         </div>
       </div>
     </section>
@@ -164,32 +324,63 @@
     <section class="updates-section" id="updates" aria-labelledby="updates-title">
       <div class="shell section">
         <header class="section-heading updates-heading">
-          <div class="eyebrow"><span class="eyebrow-line"></span> WHAT’S NEW</div>
-          <h2 id="updates-title">Latest news &amp; highlights.</h2>
-          <p>Recent updates focused on getting you from install to a clean, confident voice faster.</p>
+          <div class="eyebrow"><span class="eyebrow-line"></span> VIDEO &amp; WHAT’S NEW</div>
+          <h2 id="updates-title">Watch the guide &amp; latest highlights.</h2>
+          <p>See TurdPolish in action, then catch up on recent updates focused on getting you from install to a clean, confident voice faster.</p>
         </header>
-        <div class="news-grid">
-          <article class="news-card">
-            <div class="news-meta"><span class="news-tag">EASY SETUP</span><time datetime="2026-12">December 2026</time></div>
-            <h3>Plug-and-play virtual mic setup that leaves your speakers alone</h3>
-            <p>Setting up a virtual microphone on Windows now takes just a few clicks. The installer handles routing automatically, protects your default headphones and speakers from being switched, and can launch TurdPolish quietly in your system tray when you sign in.</p>
-          </article>
-          <article class="news-card">
-            <div class="news-meta"><span class="news-tag">PRESETS &amp; SHARING</span><time datetime="2026-12">December 2026</time></div>
-            <h3>Switch between two favorite voices with one shortcut</h3>
-            <p>Jump from everyday clean speech to singing or a custom preset anytime with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F11</kbd>. You can also export and share preset files with friends while keeping your room’s calibration private to your PC.</p>
-          </article>
-          <article class="news-card">
-            <div class="news-meta"><span class="news-tag">CHAIN CONTROLS</span><time datetime="2026-12">December 2026</time></div>
-            <h3>Add and reorder effects without losing sight of your sound</h3>
-            <p>The horizontal signal chain keeps your processors in view. Drag a module into the slot you want, add optional tools from the <kbd>+</kbd> menu, and keep the Limiter pinned at the end. Use a Before &amp; After voice test to hear the result.</p>
-          </article>
+        <div class="spotlight-grid">
+          <div class="spotlight-media" id="video">
+            <div class="video-frame">
+              <iframe width="560" height="315" src="https://www.youtube.com/embed/PTLiZMXd7Ug?si=racX1006BzFDcKTi" title="TurdPolish video on YouTube" frameborder="0" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+            </div>
+            <div class="video-caption-row">
+              <span>Featured walkthrough on YouTube</span>
+              <a class="text-link" href="https://youtu.be/PTLiZMXd7Ug" target="_blank" rel="noopener noreferrer">Watch on YouTube <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+            <aside class="release-spotlight" aria-label="Latest release highlights">
+              <div class="release-spotlight-head">
+                <span class="news-tag" id="release-spotlight-badge">LATEST RELEASE</span>
+                <strong class="release-downloads" id="release-spotlight-downloads" hidden></strong>
+              </div>
+              <p>Horizontal Signal Chain · Drag &amp; Drop · [+] Insert Menu · First-Run Guided Calibration</p>
+              <a class="text-link news-more" href="https://github.com/alexander-shch/TurdPolish/releases">See full release history on GitHub <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </aside>
+          </div>
+          <div class="news-grid">
+            <article class="news-card">
+              <div class="news-meta"><span class="news-tag">EASY SETUP</span><time datetime="2026-12">December 2026</time></div>
+              <h3>Plug-and-play virtual mic setup that leaves your speakers alone</h3>
+              <p>Setting up a virtual microphone on Windows now takes just a few clicks. The installer handles routing automatically, protects your default headphones and speakers from being switched, and can launch TurdPolish quietly in your system tray when you sign in.</p>
+            </article>
+            <article class="news-card">
+              <div class="news-meta"><span class="news-tag">PRESETS &amp; SHARING</span><time datetime="2026-12">December 2026</time></div>
+              <h3>Switch between two favorite voices with one shortcut</h3>
+              <p>Jump from everyday clean speech to singing or a custom preset anytime with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F11</kbd>. You can also export and share preset files with friends while keeping your room’s calibration private to your PC.</p>
+            </article>
+            <article class="news-card">
+              <div class="news-meta"><span class="news-tag">CHAIN CONTROLS</span><time datetime="2026-12">December 2026</time></div>
+              <h3>Add and reorder effects without losing sight of your sound</h3>
+              <p>The horizontal signal chain keeps your processors in view. Drag a module into the slot you want, add optional tools from the <kbd>+</kbd> menu, and keep the Limiter pinned at the end. Use a Before &amp; After voice test to hear the result.</p>
+            </article>
+          </div>
         </div>
-        <a class="text-link news-more" href="https://github.com/alexander-shch/TurdPolish/releases">See full release history on GitHub <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
     </section>
   </main>
-  <footer><div class="shell footer-inner"><a class="brand" href="#top"><img src="assets/dial-mark.svg" alt="" width="32" height="32"><span>TurdPolish</span></a><span>AfterHoursAudio</span><a href="https://github.com/alexander-shch/TurdPolish">GitHub repository ↗</a></div></footer>
+  <footer>
+    <div class="shell footer-inner">
+      <div class="footer-brand-group">
+        <a class="brand" href="#top"><img src="assets/dial-mark.svg" alt="" width="32" height="32"><span>TurdPolish</span></a>
+        <span class="footer-meta">Standalone + VST3 · Free &amp; Open Source · Built by AfterHoursAudio</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md">Documentation</a>
+        <a href="https://youtu.be/PTLiZMXd7Ug" target="_blank" rel="noopener noreferrer">YouTube</a>
+        <a href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer">Support on Ko-fi</a>
+        <a href="https://github.com/alexander-shch/TurdPolish">GitHub repository ↗</a>
+      </div>
+    </div>
+  </footer>
   <script src="app.js" defer></script>
 </body>
 </html>
