@@ -905,9 +905,12 @@ static int testStandaloneRouting()
 static int testReleaseVersions()
 {
     using turdpolish::updates::parseReleaseVersion;
+    using turdpolish::updates::formatReleaseVersionForDisplay;
     const auto current = parseReleaseVersion ("0.10.2");
     const auto next = parseReleaseVersion ("v0.10.10");
     const bool ok = current && next && *next > *current
+        && formatReleaseVersionForDisplay ("0.17.0") == "V0.17.0"
+        && formatReleaseVersionForDisplay ("v1.2") == ""
         && parseReleaseVersion ("v1.0.0") > next
         && ! parseReleaseVersion ("v0.10.3-beta")
         && ! parseReleaseVersion ("v0.10")

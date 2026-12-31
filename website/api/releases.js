@@ -18,6 +18,12 @@ function selectDownloads(release) {
   return Object.keys(downloads).length ? downloads : null;
 }
 
+function selectVersion(release) {
+  if (!release || typeof release.tag_name !== 'string') return null;
+  const match = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(release.tag_name);
+  return match ? match[1] : null;
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD');
@@ -29,11 +35,13 @@ module.exports = async function handler(req, res) {
       signal: AbortSignal.timeout(8000)
     });
     if (!response.ok) throw new Error('Release unavailable');
-    const downloads = selectDownloads(await response.json());
-    if (!downloads) throw new Error('No matching downloads');
+    const release = await response.json();
+    const downloads = selectDownloads(release);
+    const version = selectVersion(release);
+    if (!downloads || !version) throw new Error('No matching release information');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
-    return res.status(200).json(downloads);
+    return res.status(200).json({ ...downloads, version });
   } catch {
     res.setHeader('Cache-Control', 'no-store');
     return res.status(503).json({ error: 'Release information unavailable' });
@@ -41,3 +49,4 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.selectDownloads = selectDownloads;
+module.exports.selectVersion = selectVersion;

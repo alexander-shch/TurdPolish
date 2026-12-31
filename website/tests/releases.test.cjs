@@ -2,9 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const handler = require('../api/releases.js');
 
-const root = 'https://github.com/alexander-shch/TurdPolish/releases/download/v1.2.3/';
+const root = 'https://github.com/alexander-shch/TurdPolish/releases/download/v0.17.0/';
 const asset = suffix => {
-  const name = `TurdPolish-1.2.3-Windows-x64-${suffix}`;
+  const name = `TurdPolish-0.17.0-Windows-x64-${suffix}`;
   return { name, browser_download_url: root + name };
 };
 function response() {
@@ -23,17 +23,24 @@ test('selects only the Windows installer and VST3 archive from published release
   assert.equal(handler.selectDownloads({ assets: null }), null);
 });
 
+test('selects only a valid stable release version for display', () => {
+  assert.equal(handler.selectVersion({ tag_name: 'v0.17.0' }), '0.17.0');
+  for (const tag_name of ['v0.17', 'v0.17.0-rc.1', 'v00.17.0', 'latest', '0.17.0'])
+    assert.equal(handler.selectVersion({ tag_name }), null, tag_name);
+});
+
 test('fetches metadata only and handles unavailable releases', async () => {
   const previous = global.fetch;
   try {
     global.fetch = async url => {
       assert.equal(url, 'https://api.github.com/repos/alexander-shch/TurdPolish/releases/latest');
-      return { ok: true, json: async () => ({ assets: [asset('Setup.exe'), asset('VST3.zip')] }) };
+      return { ok: true, json: async () => ({ tag_name: 'v0.17.0', assets: [asset('Setup.exe'), asset('VST3.zip')] }) };
     };
     const ok = response();
     await handler({ method: 'GET' }, ok);
     assert.equal(ok.code, 200);
     assert.ok(ok.body.installer && ok.body.vst3);
+    assert.equal(ok.body.version, '0.17.0');
     global.fetch = async () => { throw new Error('offline'); };
     const offline = response();
     await handler({ method: 'GET' }, offline);

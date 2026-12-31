@@ -119,6 +119,9 @@ async function setReleaseLinks() {
     const response = await fetch('/api/releases');
     if (!response.ok) return;
     const downloads = await response.json();
+    if (typeof downloads.version === 'string' && /^\d+\.\d+\.\d+$/.test(downloads.version)) {
+      document.querySelector('#product-version').textContent = `VOICE CONSOLE · V${downloads.version}`;
+    }
     const keys = ['installer', 'vst3'];
     for (const key of keys) {
       if (typeof downloads[key] !== 'string') continue;

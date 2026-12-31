@@ -7961,7 +7961,9 @@ void TurdPolishAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("TurdPolish", 56, 5, 118, 21, juce::Justification::centredLeft, false);
     g.setFont (capsFont (8.0f));
     g.setColour (kTextDim);
-    g.drawText ("VOICE CONSOLE" + kDot + "V1.2", 56, 25, 118, 13, juce::Justification::centredLeft, false);
+    g.drawText ("VOICE CONSOLE" + kDot
+                    + juce::String (turdpolish::updates::formatReleaseVersionForDisplay (TURDPOLISH_BUILD_VERSION)),
+                56, 25, 118, 13, juce::Justification::centredLeft, false);
 
     g.setColour (kCardBorder);
     g.drawVerticalLine (180, 7.0f, 35.0f);

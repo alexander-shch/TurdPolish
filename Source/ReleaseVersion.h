@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace turdpolish::updates
@@ -28,5 +29,13 @@ inline std::optional<ReleaseVersion> parseReleaseVersion (std::string_view text)
         text.remove_prefix (end + 1);
     }
     return {};
+}
+
+inline std::string formatReleaseVersionForDisplay (std::string_view text)
+{
+    const auto version = parseReleaseVersion (text);
+    if (! version) return {};
+    return "V" + std::to_string ((*version)[0]) + "." + std::to_string ((*version)[1])
+        + "." + std::to_string ((*version)[2]);
 }
 }

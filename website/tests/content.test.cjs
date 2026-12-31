@@ -28,6 +28,8 @@ test('all local image references and module tabs have matching assets', () => {
 
 test('hero and setup section emphasize few-click installation and simplicity', () => {
   const hero = html.slice(html.indexOf('id="top"'), html.indexOf('class="capabilities"'));
+  assert.match(hero, /id="product-version">VOICE CONSOLE<\/span>/);
+  assert.doesNotMatch(hero, /VOICE CONSOLE[^<]*V1\.2/);
   assert.match(hero, /in a few clicks/i);
   const setupIndex = html.indexOf('id="how-it-works"');
   const featuresIndex = html.indexOf('id="features"');
