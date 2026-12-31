@@ -13,6 +13,20 @@ namespace mfui
 {
 juce::String calibrationCompletionFeedback (const turdpolish::CalibrationResult& result);
 
+inline constexpr float kControlTextFloorPx = 13.0f;
+inline constexpr float kMetadataTextFloorPx = 11.0f;
+
+inline float uiDeviceScaleFor (const juce::Component& component) noexcept
+{
+    return juce::Component::getApproximateScaleFactorForComponent (&component)
+         * juce::Desktop::getInstance().getGlobalScaleFactor();
+}
+
+inline float uiFontDevicePixels (float logicalHeight, float deviceScale) noexcept
+{
+    return logicalHeight * juce::jmax (1.0f, deviceScale);
+}
+
 enum class MeterZone { neutral, green, amber, red };
 
 inline MeterZone dbfsMeterZone (float db) noexcept
@@ -95,33 +109,35 @@ inline juce::Font makeFont (const char* family, float height, bool bold, float k
 
 inline juce::Font uiSemiBold (float h, float kerning = 0.0f)
 {
-    return makeStyledFont ("Segoe UI", h > 13.0f ? h * 1.12f : std::max (12.5f, h * 1.30f),
+    return makeStyledFont ("Segoe UI", h > 14.0f ? h * 1.12f : std::max (kControlTextFloorPx, h),
                            "Semibold", kerning);
 }
 
 inline juce::Font sectionFont()
 {
-    return makeStyledFont ("Segoe UI", 12.5f, "Semibold", 0.04f);
+    return makeStyledFont ("Segoe UI", 13.0f, "Semibold", 0.04f);
 }
 
 inline juce::Font groupFont()
 {
-    return makeStyledFont ("Segoe UI", 12.5f, "Bold", 0.08f);
+    return makeStyledFont ("Segoe UI", 13.0f, "Bold", 0.08f);
 }
 
 inline juce::Font uiFont (float h, bool bold = false, float kerning = 0.0f)
 {
-    return makeFont ("Segoe UI", h <= 13 ? std::max (12.5f, h * 1.30f) : h * 1.12f, bold, kerning);
+    return makeFont ("Segoe UI", h <= 14.0f
+        ? std::max (kControlTextFloorPx, h) : h * 1.08f, bold, kerning);
 }
 
 inline juce::Font capsFont (float h)
 {
-    return makeFont ("Segoe UI", std::max (12.5f, h * 1.30f), true, 0.04f);
+    return makeFont ("Segoe UI", std::max (kMetadataTextFloorPx, h * 1.30f), true, 0.04f);
 }
 
 inline juce::Font numFont (float h, bool bold = true)
 {
-    return makeFont ("Consolas", h <= 13 ? std::max (12.5f, h * 1.30f) : h * 1.12f, bold, 0.0f);
+    return makeFont ("Consolas", h <= 14.0f
+        ? std::max (kControlTextFloorPx, h) : h * 1.08f, bold, 0.0f);
 }
 } // namespace mfui
 
@@ -161,6 +177,13 @@ public:
 
     juce::Font getComboBoxFont (juce::ComboBox&) override;
     juce::Font getPopupMenuFont() override;
+    void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
+    void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area,
+                            bool isSeparator, bool isActive, bool isHighlighted, bool isTicked,
+                            bool hasSubMenu, const juce::String& text, const juce::String& shortcutKeyText,
+                            const juce::Drawable* icon, const juce::Colour* textColour) override;
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                    int& idealWidth, int& idealHeight) override;
 };
 
 //==============================================================================
@@ -188,7 +211,21 @@ public:
 
     void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
                       bool shouldDrawButtonAsDown) override;
+    void mouseDown (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
+    void focusGained (FocusChangeType cause) override;
+    void focusLost (FocusChangeType cause) override;
+    bool keyPressed (const juce::KeyPress& key) override;
+    bool shouldDrawKeyboardFocusRing() const noexcept { return keyboardFocusRing; }
+
+private:
+    bool keyboardFocusRing = false;
+};
+
+class RouteStatusLabel final : public juce::Label
+{
+public:
+    void paint (juce::Graphics& g) override;
 };
 
 class ConsoleSlider : public juce::Slider
@@ -316,6 +353,7 @@ class SessionBar : public CardComponent
 {
 public:
     enum class QuickTestState { ready, starting, recording, processing };
+    static constexpr int metricCardHeight = 46;
 
     explicit SessionBar (TurdPolishAudioProcessor& proc);
 
@@ -330,6 +368,9 @@ public:
     void attachHeaderControls (juce::Component& parent);
     juce::ToggleButton& getHeaderMonitorControl();
     ConsoleButton& getHeaderBypassControl() noexcept { return liveBypassButton; }
+    juce::Rectangle<int> metricCardBounds (int index) const;
+    juce::Rectangle<int> metricLabelBounds (int index) const;
+    juce::Rectangle<int> metricValueBounds (int index) const;
     void markCalibrationSession();
     std::function<void()> onLoadWav;
     std::function<void()> onQuickTest;
@@ -375,10 +416,16 @@ private:
 class MeterCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
+    using ScopeLabelBounds = std::array<juce::Rectangle<float>, 4>;
+
     explicit MeterCard (TurdPolishAudioProcessor& processor);
     void setState (float inDb, float outDb, float grDb, float lufs, float tp);
     void setInputGuidance (bool noLiveInput, bool standalone);
     void setActiveModule (int module);
+    static ScopeLabelBounds scopeLabelBoundsForAudit (int width, int height,
+        float gateThresholdDb, float compThresholdDb, bool gateEnabled,
+        bool compEnabled, bool deesserLabelVisible, float deesserFrequencyHz,
+        bool liveSignalAvailable, bool sessionAudition = false);
     std::function<void()> onReset;
     void mouseDown (const juce::MouseEvent&) override { if (onReset) onReset(); }
     void paint (juce::Graphics& g) override;
@@ -432,7 +479,7 @@ public:
     void paintOverChildren (juce::Graphics& g) override;
 };
 
-class SignalChainBar : public CardComponent, public juce::SettableTooltipClient
+class SignalChainBar : public CardComponent, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     explicit SignalChainBar (TurdPolishAudioProcessor& proc);
@@ -443,7 +490,7 @@ public:
     int getContentHeight() const noexcept { return 46; }
     int getContentWidth() const;
     void scrollSelectionIntoView();
-    void openOrderMenu();
+    void openOrderMenu (juce::Component* anchor = nullptr);
     void resetOrder();
 
     void paint (juce::Graphics&) override;
@@ -454,8 +501,15 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void timerCallback() override;
 
     juce::Rectangle<int> rowBounds (int module) const;
+    juce::Rectangle<int> statusIndicatorBounds (int module) const;
+    juce::Rectangle<int> dragHandleBounds (int module) const;
+    juce::Rectangle<int> pinIndicatorBounds (int module) const;
+    int dropIndicatorGap() const noexcept { return dropGap; }
+    int hoveredGapIndex() const noexcept { return hoveredGap; }
+    bool isDraggingModule() const noexcept { return dragging; }
     int selectedModule() const noexcept { return selected; }
 
 private:
@@ -463,7 +517,9 @@ private:
     int selected = (int) turdpolish::Module::gate;
     int hoveredModule = -1;
     int hoveredGap = -1;
+    int pendingHoveredGap = -1;
     int dragModule = -1;
+    int pressedStatusModule = -1;
     int dropGap = -1;
     bool dragging = false;
     std::array<bool, turdpolish::moduleCount> enabledCache {};
@@ -773,7 +829,7 @@ private:
     std::array<ConsoleButton, 2> pinnedPresetSaveButtons;
     ConsoleButton muteMicButton, micCheckButton, shortcutsButton, utilityButton;
     ConsoleButton chainGlobalButton, chainResetButton;
-    juce::Label micStatusLabel;
+    RouteStatusLabel micStatusLabel;
     juce::Label presetModifiedBadge;
     StandaloneMicStatus micStatus;
     double nextMicStatusRefresh = 0.0;

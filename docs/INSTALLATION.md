@@ -22,8 +22,13 @@ To install from the VST3 ZIP:
 2. Rescan plugins in your VST3 host if TurdPolish does not appear automatically.
 3. Add **TurdPolish** to the microphone or audio track's effects chain.
 
-For a local build, the bundle is in `build\TurdPolish_artefacts\Release\VST3\`.
-The repository's `install-vst3.ps1` script can install that build from an elevated PowerShell.
+For a local installation, build and test the Release standalone and VST3 from the
+workspace, then run `tools\build-installer.ps1 -Version X.Y.Z` and launch the setup
+created in `build\installer\`. Select the VST3 option if you want the system-wide
+plugin, leave the optional VB-CABLE task unchecked unless you intend to install that
+driver, and approve the Windows administrator prompt for the VST3. Verify the installed
+standalone and VST3 module SHA-256 values against the workspace build outputs. Do not
+use a GitHub release download for local installation.
 
 On macOS, build with CMake to produce VST3 and AU (`TurdPolish.component`) formats
 for compatible hosts.

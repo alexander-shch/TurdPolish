@@ -51,6 +51,8 @@ test('news section presents customer-facing highlights without dev-log notes', (
   assert.match(updates, /virtual mic setup/i);
   assert.match(updates, /Ctrl<\/kbd>\+<kbd>Alt/);
   assert.match(updates, /Before &amp; After/i);
+  assert.match(updates, /horizontal signal chain/i);
+  assert.match(updates, /Limiter pinned at the end/i);
   for (const phrase of ['Product notes, with the details', 'TURDPOLISH JOURNAL', 'UI AUDIT', 'UI test run', 'Next checks']) {
     assert.ok(!html.includes(phrase), `Unexpected dev-log copy: ${phrase}`);
   }

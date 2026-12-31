@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <tuple>
 #include <thread>
 #include <vector>
 
@@ -1797,7 +1798,8 @@ static int testChainRailKeyboardReachability()
         return nullptr;
     };
     auto* rail = dynamic_cast<SignalChainBar*> (findById (findById, *editor, "signal-chain-rail"));
-    auto* viewport = dynamic_cast<juce::Viewport*> (findById (findById, *editor, "signal-chain-viewport"));
+    auto* viewport = dynamic_cast<ChainStripViewport*> (
+        findById (findById, *editor, "signal-chain-viewport"));
     if (rail == nullptr || viewport == nullptr) return 1;
     rail->refreshEnabledStates();
 
@@ -1819,6 +1821,21 @@ static int testChainRailKeyboardReachability()
         allRowsInContent = allRowsInContent && ! row.isEmpty()
             && row.getHeight() == 34 && row.getY() >= 0 && row.getBottom() <= rail->getHeight();
     }
+    const int savedViewPositionX = viewport->getViewPositionX();
+    const int horizontalScrollMaximum = juce::jmax (0, rail->getWidth() - viewport->getWidth());
+    viewport->setViewPosition (horizontalScrollMaximum / 2, 0);
+    const auto fadeImage = viewport->createComponentSnapshot (viewport->getLocalBounds(), true);
+    const auto nearColour = [] (juce::Colour a, juce::Colour b)
+    {
+        return std::abs ((int) a.getRed() - (int) b.getRed())
+             + std::abs ((int) a.getGreen() - (int) b.getGreen())
+             + std::abs ((int) a.getBlue() - (int) b.getBlue()) <= 8;
+    };
+    const bool narrowFadePixels = horizontalScrollMaximum > 0 && viewport->getViewPositionX() > 0
+        && viewport->getViewPositionX() + viewport->getWidth() < rail->getWidth()
+        && nearColour (fadeImage.getPixelAt (1, fadeImage.getHeight() / 2), mfui::kCard)
+        && nearColour (fadeImage.getPixelAt (fadeImage.getWidth() - 2, fadeImage.getHeight() / 2), mfui::kCard);
+    viewport->setViewPosition (savedViewPositionX, 0);
     const bool globalScrolledIntoView = rail->keyPressed (
         juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 0))
         && visited[(size_t) turdpolish::moduleCount];
@@ -1826,7 +1843,74 @@ static int testChainRailKeyboardReachability()
     const bool finalModuleVisible = limiterBounds.getX() >= viewport->getViewPositionX()
         && limiterBounds.getRight() <= viewport->getViewPositionX() + viewport->getWidth();
 
+    auto orderForUi = [&]
+    {
+        const auto params = proc->getDisplayedChainParams();
+        return resolveModuleOrder (params.modulePositions, params.chainOrder);
+    };
+    const auto mouseSource = juce::Desktop::getInstance().getMainMouseSource();
+    const auto makeMouseEvent = [&] (juce::Point<float> position, juce::Point<float> downPosition,
+                                    bool wasDragged)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (mouseSource, position,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, rail, rail, now, downPosition, now, 1, wasDragged);
+    };
+    bool everyDragSlotReached = true;
+    const int movableCount = (int) Module::limiter;
+    for (int destination = 0; destination < movableCount; ++destination)
+    {
+        const auto current = orderForUi();
+        const auto sourceIt = std::find (current.begin(), current.end(), (int) Module::gate);
+        const int sourceIndex = (int) std::distance (current.begin(), sourceIt);
+        const int requestedGap = destination <= sourceIndex ? destination : destination + 1;
+        int gapX = 16;
+        if (requestedGap > 0 && requestedGap < (int) current.size())
+            gapX = (rail->rowBounds (current[(size_t) requestedGap - 1]).getRight()
+                    + rail->rowBounds (current[(size_t) requestedGap]).getX()) / 2;
+        else if (requestedGap >= (int) current.size())
+            gapX = rail->rowBounds (current.back()).getRight() + 9;
+        const auto gateRow = rail->rowBounds ((int) Module::gate);
+        const juce::Point<float> downPos ((float) gateRow.getCentreX(), (float) gateRow.getCentreY());
+        const juce::Point<float> targetPos ((float) gapX, downPos.y);
+        auto down = makeMouseEvent (downPos, downPos, false);
+        rail->mouseDown (down);
+        auto drag = makeMouseEvent (targetPos, downPos, true);
+        rail->mouseDrag (drag);
+        const bool indicatorReached = rail->isDraggingModule()
+            && rail->dropIndicatorGap() == requestedGap;
+        auto up = makeMouseEvent (targetPos, downPos, true);
+        rail->mouseUp (up);
+        const auto afterDrag = orderForUi();
+        const auto gateAfter = std::find (afterDrag.begin(), afterDrag.end(), (int) Module::gate);
+        everyDragSlotReached = everyDragSlotReached && indicatorReached && gateAfter != afterDrag.end()
+            && std::distance (afterDrag.begin(), gateAfter) == destination
+            && afterDrag.back() == (int) Module::limiter;
+        if (! indicatorReached || gateAfter == afterDrag.end()
+            || std::distance (afterDrag.begin(), gateAfter) != destination)
+            std::printf ("DRAG slot %d requested=%d marker=%d dragging=%d gate=%d\n", destination,
+                         requestedGap, rail->dropIndicatorGap(), rail->isDraggingModule(),
+                         gateAfter == afterDrag.end() ? -1 : (int) std::distance (afterDrag.begin(), gateAfter));
+    }
+
+    const auto clarity = (int) Module::clarity;
     auto& params = proc->getAPVTS();
+    params.getParameter (moduleEnabledId (clarity))->setValueNotifyingHost (0.0f);
+    rail->refreshEnabledStates();
+    rail->setSelected (clarity);
+    const auto clarityIndicatorBefore = rail->statusIndicatorBounds (clarity);
+    const auto clarityHandleBefore = rail->dragHandleBounds (clarity);
+    params.getParameter (moduleEnabledId (clarity))->setValueNotifyingHost (1.0f);
+    rail->refreshEnabledStates();
+    const auto clarityIndicatorAfter = rail->statusIndicatorBounds (clarity);
+    const auto clarityHandleAfter = rail->dragHandleBounds (clarity);
+    const bool disabledClarityAffordancesStable = ! clarityIndicatorBefore.isEmpty()
+        && ! clarityHandleBefore.isEmpty() && clarityIndicatorBefore == clarityIndicatorAfter
+        && clarityHandleBefore == clarityHandleAfter
+        && clarityHandleBefore.getRight() <= rail->rowBounds (clarity).getRight();
+
+    rail->resetOrder();
     params.getParameter (pid::gateEnabled)->setValueNotifyingHost (1.0f);
     params.getParameter (pid::nrEnabled)->setValueNotifyingHost (1.0f);
     rail->refreshEnabledStates();
@@ -1842,15 +1926,25 @@ static int testChainRailKeyboardReachability()
     const bool ok = rail->getWantsKeyboardFocus() && viewport->getViewedComponent() == rail
         && rail->getWidth() > viewport->getWidth() && keyboardWorked && everyModuleVisited
         && allRowsInContent && globalScrolledIntoView && finalModuleVisible
-        && orderKeyHandled && beforeOrder != afterOrder;
+        && orderKeyHandled && beforeOrder != afterOrder && everyDragSlotReached
+        && disabledClarityAffordancesStable && afterOrder.back() == (int) Module::limiter
+        && narrowFadePixels;
     if (! ok)
-        std::printf ("FAIL: chain keyboard/scroll access (focus=%d scroll=%d rows=%d visited=%d global=%d order=%d)\n",
+        std::printf ("FAIL: chain keyboard/scroll access (focus=%d scroll=%d rows=%d visited=%d global=%d order=%d fade=%d)\n",
                      rail->getWantsKeyboardFocus() ? 1 : 0,
                       rail->getWidth() > viewport->getWidth() ? 1 : 0,
                      allRowsInContent ? 1 : 0, everyModuleVisited ? 1 : 0,
-                     globalScrolledIntoView ? 1 : 0, beforeOrder != afterOrder ? 1 : 0);
+                     globalScrolledIntoView ? 1 : 0,
+                     beforeOrder != afterOrder && everyDragSlotReached && disabledClarityAffordancesStable ? 1 : 0,
+                     narrowFadePixels ? 1 : 0);
     if (! ok)
     {
+        std::printf ("  keyboard=%d viewed=%d finalLimiterVisible=%d orderKey=%d pinned=%d dragSlots=%d clarityAffordances=%d focusRequested=%d\n",
+                     keyboardWorked ? 1 : 0, viewport->getViewedComponent() == rail ? 1 : 0,
+                     finalModuleVisible ? 1 : 0, orderKeyHandled ? 1 : 0,
+                     afterOrder.back() == (int) Module::limiter ? 1 : 0,
+                     everyDragSlotReached ? 1 : 0, disabledClarityAffordancesStable ? 1 : 0,
+                     rail->getWantsKeyboardFocus() ? 1 : 0);
         std::printf ("  order before:"); for (const int id : beforeOrder) std::printf (" %d", id);
         std::printf ("\n  order after:"); for (const int id : afterOrder) std::printf (" %d", id);
         std::printf ("\n");
@@ -1918,13 +2012,16 @@ static int testMicConnectionCheck()
         return nullptr;
     };
     auto* check = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-connection-check"));
-    auto* status = dynamic_cast<juce::Label*> (findById (findById, *editor, "microphone-route-status"));
-    auto* liveState = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-live-state"));
+    auto* status = dynamic_cast<RouteStatusLabel*> (findById (findById, *editor, "microphone-route-status"));
+    auto* liveState = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "microphone-live-state"));
     auto* primary = dynamic_cast<juce::Button*> (findById (findById, *editor, "primary-mic-setup"));
     auto* liveBypass = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "session-live-bypass"));
     auto* preset = dynamic_cast<juce::Button*> (findById (findById, *editor, "active-preset-status"));
     auto* help = dynamic_cast<juce::Button*> (findById (findById, *editor, "help"));
     auto* shortcuts = dynamic_cast<juce::Button*> (findById (findById, *editor, "keyboard-shortcuts"));
+    auto* options = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "console-utilities"));
+    auto* chainBar = dynamic_cast<SignalChainBar*> (findById (findById, *editor, "signal-chain-rail"));
+    auto* session = dynamic_cast<SessionBar*> (findById (findById, *editor, "session-bar"));
     auto* slotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-1"));
     auto* slotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-2"));
     auto* saveSlotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-1"));
@@ -1932,7 +2029,8 @@ static int testMicConnectionCheck()
     const bool controlsPresent = check != nullptr && status != nullptr && liveState != nullptr && primary != nullptr
         && liveBypass != nullptr
         && preset != nullptr
-        && help != nullptr && shortcuts != nullptr && slotOne != nullptr && slotTwo != nullptr
+        && help != nullptr && shortcuts != nullptr && options != nullptr && chainBar != nullptr && session != nullptr
+        && slotOne != nullptr && slotTwo != nullptr
         && saveSlotOne != nullptr && saveSlotTwo != nullptr;
     if (! controlsPresent)
     {
@@ -1940,8 +2038,109 @@ static int testMicConnectionCheck()
         return 1;
     }
 
-    const bool hintVisible = status->getText().containsIgnoreCase ("CABLE Input");
-    const bool routeTooltip = check->getTooltip().containsIgnoreCase ("CABLE Output");
+    liveState->keyPressed (juce::KeyPress ('x', juce::ModifierKeys::noModifiers, 0));
+    const bool keyboardFocusRing = liveState->shouldDrawKeyboardFocusRing();
+    auto countFocusPixels = [&]
+    {
+        const auto snapshot = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        const auto bounds = liveState->getBounds().getIntersection (editor->getLocalBounds());
+        int count = 0;
+        for (int y = bounds.getY(); y < bounds.getBottom(); ++y)
+            for (int x = bounds.getX(); x < bounds.getRight(); ++x)
+                if (snapshot.getPixelAt (x, y) == mfui::kAccentLight) ++count;
+        return count;
+    };
+    const int keyboardRingPixels = countFocusPixels();
+    const auto mouseSource = juce::Desktop::getInstance().getMainMouseSource();
+    const auto mouseNow = juce::Time::getCurrentTime();
+    const auto mousePoint = liveState->getLocalBounds().toFloat().getCentre();
+    const juce::MouseEvent mouseDown (mouseSource, mousePoint,
+        juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, liveState, liveState, mouseNow, mousePoint, mouseNow, 1, false);
+    liveState->mouseDown (mouseDown);
+    const bool mouseFocusRingSuppressed = ! liveState->shouldDrawKeyboardFocusRing();
+    const int mouseRingPixels = countFocusPixels();
+    liveState->focusLost (juce::Component::focusChangedByMouseClick);
+
+    auto* gateEnabled = proc->getAPVTS().getParameter (moduleEnabledId ((int) Module::gate));
+    bool statusDotClickToggles = false;
+    if (gateEnabled != nullptr && chainBar != nullptr)
+    {
+        proc->setModuleInserted ((int) Module::gate, true);
+        chainBar->refreshEnabledStates();
+        const bool initiallyEnabled = gateEnabled->getValue() > 0.5f;
+        const auto dotCentre = chainBar->statusIndicatorBounds ((int) Module::gate).getCentre().toFloat();
+        const auto clickTime = juce::Time::getCurrentTime();
+        const juce::MouseEvent dotDown (mouseSource, dotCentre,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, clickTime, dotCentre, clickTime, 1, false);
+        const juce::MouseEvent dotUp (mouseSource, dotCentre, juce::ModifierKeys(), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, clickTime, dotCentre, clickTime, 1, false);
+        chainBar->mouseDown (dotDown);
+        chainBar->mouseUp (dotUp);
+        const bool afterFirstClick = gateEnabled->getValue() > 0.5f;
+        chainBar->mouseDown (dotDown);
+        chainBar->mouseUp (dotUp);
+        const bool afterSecondClick = gateEnabled->getValue() > 0.5f;
+        statusDotClickToggles = afterFirstClick != initiallyEnabled && afterSecondClick == initiallyEnabled;
+    }
+    bool chainAdjacentDropNoSkip = false;
+    if (chainBar != nullptr)
+    {
+        const std::array<int, 3> adjacentModules {
+            (int) Module::gate, (int) Module::denoise, (int) Module::plosive
+        };
+        std::array<bool, 3> priorMembership {};
+        for (size_t i = 0; i < adjacentModules.size(); ++i)
+        {
+            priorMembership[i] = proc->isModuleInserted (adjacentModules[i]);
+            proc->setModuleInserted (adjacentModules[i], true);
+        }
+        chainBar->resetOrder();
+        chainBar->refreshEnabledStates();
+        const auto gateRow = chainBar->rowBounds ((int) Module::gate);
+        const auto denoiseRow = chainBar->rowBounds ((int) Module::denoise);
+        const auto plosiveRow = chainBar->rowBounds ((int) Module::plosive);
+        const juce::Point<float> dragStart ((float) gateRow.getCentreX(), (float) gateRow.getCentreY());
+        const juce::Point<float> dragTarget ((float) ((denoiseRow.getRight() + plosiveRow.getX()) / 2),
+                                             dragStart.y);
+        const auto dragTime = juce::Time::getCurrentTime();
+        const juce::MouseEvent adjacentDown (mouseSource, dragStart,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, dragTime, dragStart, dragTime, 1, false);
+        const juce::MouseEvent adjacentDrag (mouseSource, dragTarget,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, dragTime, dragStart, dragTime, 1, true);
+        chainBar->mouseDown (adjacentDown);
+        chainBar->mouseDrag (adjacentDrag);
+        chainBar->mouseUp (adjacentDrag);
+        const auto adjacentOrderParams = proc->getDisplayedChainParams();
+        const auto adjacentOrder = resolveModuleOrder (adjacentOrderParams.modulePositions,
+                                                        adjacentOrderParams.chainOrder);
+        chainAdjacentDropNoSkip = adjacentOrder[0] == (int) Module::denoise
+            && adjacentOrder[1] == (int) Module::gate
+            && adjacentOrder[2] == (int) Module::plosive
+            && adjacentOrder.back() == (int) Module::limiter;
+        chainBar->resetOrder();
+        for (size_t i = 0; i < adjacentModules.size(); ++i)
+            proc->setModuleInserted (adjacentModules[i], priorMembership[i]);
+        chainBar->refreshEnabledStates();
+    }
+
+    const bool hintVisible = status->getText().containsIgnoreCase ("CABLE Input")
+        && status->getText().containsIgnoreCase ("USB");
+    const auto routePadding = status->getBorderSize();
+    const bool routePill = status->getBounds().getHeight() == 28
+        && routePadding.getLeft() == 12 && routePadding.getRight() == 12
+        && status->getJustificationType() == juce::Justification::centredLeft
+        && status->getFont().getHeight() >= mfui::kControlTextFloorPx;
+    const bool optionsVisible = options->isVisible() && options->getButtonText() == "Options"
+        && options->getBounds().getHeight() == 30;
+    const bool routeTooltip = check->getTooltip().containsIgnoreCase ("CABLE Output")
+        && status->getTooltip().containsIgnoreCase ("USB")
+        && status->getTooltip().containsIgnoreCase ("CABLE");
+    const bool routeTextFits = juce::GlyphArrangement::getStringWidth (status->getFont(), status->getText())
+        <= (float) status->getWidth() - 24.0f;
     bool pinsNotified = false;
     TurdPolishAudioProcessor::PinnedPresetSlots observedPins;
     const auto initialPins = proc->getPinnedPresetSlots();
@@ -1988,6 +2187,16 @@ static int testMicConnectionCheck()
     for (const int width : { 800, 1000, 1100, 1168, 1366 })
     {
         editor->setSize (width, 640);
+        bool metricCardsFit = true;
+        for (int metric = 0; metric < 4; ++metric)
+        {
+            const auto card = session->metricCardBounds (metric);
+            metricCardsFit = metricCardsFit && card.getHeight() == SessionBar::metricCardHeight
+                && card.getY() == session->getHeight() - SessionBar::metricCardHeight - 8
+                && card.getX() >= 0 && card.getRight() <= session->getWidth();
+            if (metric > 0)
+                metricCardsFit = metricCardsFit && card.getX() - session->metricCardBounds (metric - 1).getRight() == 8;
+        }
         responsiveHeadersFit = responsiveHeadersFit
             && status->getFont().getStringWidth (status->getText()) <= status->getWidth() - 8
             && ! status->getBounds().intersects (check->getBounds())
@@ -1999,8 +2208,24 @@ static int testMicConnectionCheck()
             && slotTwo->getRight() <= shortcuts->getX()
             && quickSlotTextFits (*slotOne) && quickSlotTextFits (*slotTwo)
             && liveState->getBounds().getCentreY() == primary->getBounds().getCentreY()
-            && check->getY() == slotOne->getY();
+            && check->getY() == slotOne->getY() && metricCardsFit
+            && options->isVisible() && routePill;
     }
+    bool scopeLabelsNoOverlap = true;
+    for (const int width : { 760, 960, 1338 })
+        for (const float gateDb : { -70.0f, -55.0f, -40.0f, -25.0f, -10.0f })
+            for (const float compDb : { -60.0f, -45.0f, -30.0f, -15.0f, 0.0f })
+                for (const bool live : { false, true })
+                {
+                    const auto labels = MeterCard::scopeLabelBoundsForAudit (width, 96,
+                        gateDb, compDb, true, true, true, 6500.0f, live);
+                    for (int i = 0; i < (int) labels.size(); ++i)
+                        for (int j = i + 1; j < (int) labels.size(); ++j)
+                            if (! labels[(size_t) i].isEmpty() && ! labels[(size_t) j].isEmpty()
+                                && labels[(size_t) i].expanded (0.0f, 0.5f)
+                                    .intersects (labels[(size_t) j]))
+                                scopeLabelsNoOverlap = false;
+                }
     editor->setSize (1366, 768);
     auto wideMicImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
     juce::File wideMicImageFile ("build/ui_mic_connection_wide.png");
@@ -2026,16 +2251,851 @@ static int testMicConnectionCheck()
     micImageFile.deleteFile();
     juce::FileOutputStream micImageStream (micImageFile);
     const bool micSnapshotSaved = micImageStream.openedOk() && micPng.writeImageToStream (micImage, micImageStream);
+
+    bool auditArtifactsSaved = true;
+    if (const char* audit = std::getenv ("TURDPOLISH_UI_AUDIT"); audit != nullptr
+        && juce::String (audit) == "1")
+    {
+        for (int module = 0; module < moduleCount; ++module)
+            proc->setModuleInserted (module, true);
+        proc->getAPVTS().getParameter (moduleEnabledId ((int) Module::clarity))
+            ->setValueNotifyingHost (0.0f);
+        auto* orderButton = dynamic_cast<ConsoleButton*> (
+            findById (findById, *editor, "signal-chain-order"));
+        auto* globalButton = dynamic_cast<ConsoleButton*> (
+            findById (findById, *editor, "signal-chain-global"));
+        auto* resetButton = dynamic_cast<ConsoleButton*> (
+            findById (findById, *editor, "signal-chain-reset-order"));
+        auto* chainFrame = findById (findById, *editor, "signal-chain-frame");
+        auto* chainBar = dynamic_cast<SignalChainBar*> (
+            findById (findById, *editor, "signal-chain-rail"));
+        auto* chainViewport = dynamic_cast<ChainStripViewport*> (
+            findById (findById, *editor, "signal-chain-viewport"));
+        auto* consoleViewport = dynamic_cast<juce::Viewport*> (
+            findById (findById, *editor, "console-viewport"));
+        auto* meterCard = dynamic_cast<MeterCard*> (
+            findById (findById, *editor, "meter-card"));
+        auto* curve = dynamic_cast<DeEsserCurve*> (
+            findById (findById, *editor, "deesser-response-curve"));
+        CalibrationModal* calibrationModal = nullptr;
+        auto findCalibrationModal = [&] (auto&& self, juce::Component& parent) -> CalibrationModal*
+        {
+            if (auto* modal = dynamic_cast<CalibrationModal*> (&parent)) return modal;
+            for (int i = 0; i < parent.getNumChildComponents(); ++i)
+                if (auto* found = self (self, *parent.getChildComponent (i))) return found;
+            return nullptr;
+        };
+        calibrationModal = findCalibrationModal (findCalibrationModal, *editor);
+        auto graphAboveDials = [] (DeEsserCurve* graph)
+        {
+            auto* panel = graph != nullptr ? dynamic_cast<ModulePanel*> (graph->getParentComponent()) : nullptr;
+            if (panel == nullptr) return false;
+            int rotaryCount = 0;
+            for (int i = 0; i < panel->getNumChildComponents(); ++i)
+                if (auto* slider = dynamic_cast<juce::Slider*> (panel->getChildComponent (i));
+                    slider != nullptr && slider->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag)
+                {
+                    ++rotaryCount;
+                    if (graph->getBottom() > slider->getY()) return false;
+                }
+            return rotaryCount == 4;
+        };
+        const bool deEsserAboveDials = graphAboveDials (curve);
+        auto scrollDeEsserGraphIntoView = [&]
+        {
+            if (curve == nullptr || consoleViewport == nullptr || consoleViewport->getViewedComponent() == nullptr)
+                return;
+            const auto graphInContent = consoleViewport->getViewedComponent()->getLocalArea (curve, curve->getLocalBounds());
+            consoleViewport->setViewPosition (0, juce::jmax (0, graphInContent.getY() - 20));
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+        };
+        const auto outDir = juce::File ("build/ui_audit");
+        if (outDir.exists()) outDir.deleteRecursively();
+        auditArtifactsSaved = outDir.createDirectory().wasOk();
+        auto rectJson = [] (juce::Rectangle<int> r)
+        {
+            return "[" + juce::String (r.getX()) + "," + juce::String (r.getY()) + ","
+                + juce::String (r.getWidth()) + "," + juce::String (r.getHeight()) + "]";
+        };
+        auto floatRectJson = [] (juce::Rectangle<float> r)
+        {
+            return "[" + juce::String (r.getX(), 2) + "," + juce::String (r.getY(), 2) + ","
+                + juce::String (r.getWidth(), 2) + "," + juce::String (r.getHeight(), 2) + "]";
+        };
+        auto capture = [&] (const juce::String& name, float scale, int width, int height,
+                            const juce::String& selectedModule, bool graphAbove,
+                            std::function<void()> prepare = {})
+        {
+            editor->setSize (width, height);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+            if (prepare) prepare();
+            const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, scale);
+            const auto pngFile = outDir.getChildFile (name + ".png");
+            const auto jsonFile = outDir.getChildFile (name + ".json");
+            pngFile.deleteFile();
+            juce::FileOutputStream pngStream (pngFile);
+            juce::PNGImageFormat pngFormat;
+            bool saved = pngStream.openedOk() && pngFormat.writeImageToStream (image, pngStream);
+
+            juce::String metricJson = "[";
+            juce::String metricLabelJson = "[";
+            juce::String metricValueJson = "[";
+            for (int i = 0; i < 4; ++i)
+            {
+                if (i > 0) metricJson += ",";
+                if (i > 0) { metricLabelJson += ","; metricValueJson += ","; }
+                metricJson += rectJson (session->metricCardBounds (i));
+                metricLabelJson += rectJson (session->metricLabelBounds (i));
+                metricValueJson += rectJson (session->metricValueBounds (i));
+            }
+            metricJson += "]";
+            metricLabelJson += "]";
+            metricValueJson += "]";
+            const auto routeBounds = status->getBounds();
+            const auto orderBounds = orderButton != nullptr ? orderButton->getBounds() : juce::Rectangle<int>();
+            const auto graphBounds = curve != nullptr ? curve->getBounds() : juce::Rectangle<int>();
+            const auto globalBounds = globalButton != nullptr ? globalButton->getBounds() : juce::Rectangle<int>();
+            const auto resetBounds = resetButton != nullptr ? resetButton->getBounds() : juce::Rectangle<int>();
+            const auto chainFrameBounds = chainFrame != nullptr ? chainFrame->getBounds() : juce::Rectangle<int>();
+            bool deesserGraphVisibleInViewport = false;
+            bool deesserDialsVisibleInViewport = false;
+            if (curve != nullptr && consoleViewport != nullptr)
+            {
+                const auto graphInViewport = consoleViewport->getLocalArea (curve, curve->getLocalBounds());
+                deesserGraphVisibleInViewport = consoleViewport->getLocalBounds().contains (graphInViewport);
+                if (auto* panel = dynamic_cast<ModulePanel*> (curve->getParentComponent()))
+                {
+                    int rotaryCount = 0;
+                    bool allDialsVisible = true;
+                    for (int child = 0; child < panel->getNumChildComponents(); ++child)
+                        if (auto* slider = dynamic_cast<juce::Slider*> (panel->getChildComponent (child));
+                            slider != nullptr && slider->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag)
+                        {
+                            ++rotaryCount;
+                            const auto dialInViewport = consoleViewport->getLocalArea (slider, slider->getLocalBounds());
+                            allDialsVisible = allDialsVisible && consoleViewport->getLocalBounds().contains (dialInViewport);
+                        }
+                    deesserDialsVisibleInViewport = rotaryCount == 4 && allDialsVisible;
+                }
+            }
+            const auto displayed = proc->getDisplayedChainParams();
+            const auto displayedOrder = resolveModuleOrder (displayed.modulePositions, displayed.chainOrder);
+            const bool limiterPinned = displayedOrder.back() == (int) Module::limiter;
+            int gateOrderIndex = -1, deEsserOrderIndex = -1;
+            for (int i = 0; i < moduleCount; ++i)
+            {
+                if (displayedOrder[(size_t) i] == (int) Module::gate) gateOrderIndex = i;
+                if (displayedOrder[(size_t) i] == (int) Module::deEsser) deEsserOrderIndex = i;
+            }
+            const bool chainDropLandedAtRequestedGap = gateOrderIndex >= 0
+                && deEsserOrderIndex == gateOrderIndex + 1;
+            const bool clarityEnabled = proc->getAPVTS().getRawParameterValue (
+                moduleEnabledId ((int) Module::clarity))->load() > 0.5f;
+            juce::String insertedModulesJson = "[";
+            juce::String visibleModulesJson = "[";
+            bool firstInserted = true, firstVisible = true;
+            for (int module = 0; module < moduleCount; ++module)
+            {
+                if (proc->isModuleInserted (module))
+                {
+                    if (! firstInserted) insertedModulesJson += ",";
+                    insertedModulesJson += juce::String (module);
+                    firstInserted = false;
+                }
+                if (chainBar != nullptr && ! chainBar->rowBounds (module).isEmpty())
+                {
+                    if (! firstVisible) visibleModulesJson += ",";
+                    visibleModulesJson += juce::String (module);
+                    firstVisible = false;
+                }
+            }
+            insertedModulesJson += "]";
+            visibleModulesJson += "]";
+            const auto scopeLabels = meterCard != nullptr
+                ? MeterCard::scopeLabelBoundsForAudit (meterCard->getWidth(), meterCard->getHeight(),
+                    displayed.gateThresholdDb, displayed.compThresholdDb, displayed.gateEnabled,
+                    displayed.compEnabled, displayed.deessEnabled && selectedModule == "De-Esser",
+                    displayed.deessFreq, ! proc->isInputSilent() && ! proc->isSessionPlaying())
+                : MeterCard::ScopeLabelBounds {};
+            bool scopeLabelsNonOverlapping = true;
+            for (int i = 0; i < (int) scopeLabels.size(); ++i)
+                for (int j = i + 1; j < (int) scopeLabels.size(); ++j)
+                    if (! scopeLabels[(size_t) i].isEmpty() && ! scopeLabels[(size_t) j].isEmpty()
+                        && scopeLabels[(size_t) i].expanded (0.0f, 0.5f)
+                            .intersects (scopeLabels[(size_t) j]))
+                        scopeLabelsNonOverlapping = false;
+            juce::String scopeLabelJson = "[";
+            for (int i = 0; i < (int) scopeLabels.size(); ++i)
+            {
+                if (i > 0) scopeLabelJson += ",";
+                scopeLabelJson += floatRectJson (scopeLabels[(size_t) i]);
+            }
+            scopeLabelJson += "]";
+            const auto clarityDotBounds = chainBar != nullptr
+                ? chainBar->statusIndicatorBounds ((int) Module::clarity) : juce::Rectangle<int>();
+            const auto clarityHandleBounds = chainBar != nullptr
+                ? chainBar->dragHandleBounds ((int) Module::clarity) : juce::Rectangle<int>();
+            const auto limiterPinBounds = chainBar != nullptr
+                ? chainBar->pinIndicatorBounds ((int) Module::limiter) : juce::Rectangle<int>();
+            const auto limiterTabBounds = chainBar != nullptr
+                ? chainBar->rowBounds ((int) Module::limiter) : juce::Rectangle<int>();
+            const bool limiterVisibleInViewport = chainViewport != nullptr
+                && limiterTabBounds.getX() >= chainViewport->getViewPositionX()
+                && limiterTabBounds.getRight() <= chainViewport->getViewPositionX() + chainViewport->getWidth();
+            const bool chainControlsDockedInOrder = chainViewport != nullptr && orderButton != nullptr
+                && globalButton != nullptr && resetButton != nullptr && chainFrame != nullptr
+                && chainViewport->getRight() <= globalBounds.getX()
+                && globalBounds.getRight() <= orderBounds.getX()
+                && orderBounds.getRight() <= resetBounds.getX()
+                && resetBounds.getRight() <= chainFrameBounds.getRight();
+            const int limiterRightOnPage = chainViewport != nullptr
+                ? chainViewport->getX() + limiterTabBounds.getRight() - chainViewport->getViewPositionX() : -1;
+            const bool limiterBeforeGlobal = chainViewport != nullptr && globalButton != nullptr
+                && limiterVisibleInViewport && limiterRightOnPage <= globalBounds.getX();
+            const bool chainRightFadeExpected = chainViewport != nullptr && chainBar != nullptr
+                && chainBar->getWidth() > chainViewport->getWidth()
+                && chainViewport->getViewPositionX() + chainViewport->getWidth() < chainBar->getWidth();
+            bool chainRightFadePixelPass = false;
+            if (chainRightFadeExpected)
+            {
+                const auto viewportBoundsInEditor = editor->getLocalArea (chainViewport, chainViewport->getLocalBounds());
+                const int px = juce::jlimit (0, image.getWidth() - 1,
+                    juce::roundToInt ((float) (viewportBoundsInEditor.getRight() - 2) * scale));
+                const int py = juce::jlimit (0, image.getHeight() - 1,
+                    juce::roundToInt ((float) viewportBoundsInEditor.getCentreY() * scale));
+                const auto pixel = image.getPixelAt (px, py);
+                const auto edge = mfui::kCard;
+                const int distance = std::abs ((int) pixel.getRed() - (int) edge.getRed())
+                    + std::abs ((int) pixel.getGreen() - (int) edge.getGreen())
+                    + std::abs ((int) pixel.getBlue() - (int) edge.getBlue());
+                chainRightFadePixelPass = distance <= 24;
+            }
+            bool clarityStatusDotHollow = false;
+            int clarityStatusDotOutlinePixels = 0;
+            if (chainBar != nullptr && ! clarityDotBounds.isEmpty())
+            {
+                const auto dotTopLeft = editor->getLocalPoint (chainBar, clarityDotBounds.getPosition());
+                const auto dotCentre = editor->getLocalPoint (chainBar, clarityDotBounds.getCentre());
+                const auto nearColour = [] (juce::Colour a, juce::Colour b)
+                {
+                    return std::abs ((int) a.getRed() - (int) b.getRed())
+                         + std::abs ((int) a.getGreen() - (int) b.getGreen())
+                         + std::abs ((int) a.getBlue() - (int) b.getBlue()) <= 18;
+                };
+                for (int y = 0; y < clarityDotBounds.getHeight(); ++y)
+                    for (int x = 0; x < clarityDotBounds.getWidth(); ++x)
+                    {
+                        const int px = juce::roundToInt ((float) (dotTopLeft.x + x) * scale);
+                        const int py = juce::roundToInt ((float) (dotTopLeft.y + y) * scale);
+                        if (px >= 0 && py >= 0 && px < image.getWidth() && py < image.getHeight()
+                            && nearColour (image.getPixelAt (px, py), mfui::kTextDim))
+                            ++clarityStatusDotOutlinePixels;
+                    }
+                const int centreX = juce::roundToInt ((float) dotCentre.x * scale);
+                const int centreY = juce::roundToInt ((float) dotCentre.y * scale);
+                if (centreX >= 0 && centreY >= 0 && centreX < image.getWidth() && centreY < image.getHeight())
+                    clarityStatusDotHollow = ! clarityEnabled
+                        && clarityStatusDotOutlinePixels > 0
+                        && ! nearColour (image.getPixelAt (centreX, centreY), mfui::kAccent);
+            }
+            const bool horizontalScrollActive = chainBar != nullptr && chainViewport != nullptr
+                && chainBar->getWidth() > chainViewport->getWidth();
+            const bool dropMarkerVisible = chainBar != nullptr && chainBar->isDraggingModule()
+                && chainBar->dropIndicatorGap() >= 0;
+            const bool chainOrderWarningVisible = orderButton != nullptr
+                && orderButton->getButtonText().contains ("!");
+            bool calibrationSkipDisabled = false;
+            if (calibrationModal != nullptr && calibrationModal->isVisible())
+                if (auto* button = dynamic_cast<juce::Button*> (
+                    findById (findById, *calibrationModal, "calibration-skip")))
+                    calibrationSkipDisabled = ! button->isEnabled()
+                        && button->getTooltip().containsIgnoreCase ("Required");
+            auto colorPixels = [&] (juce::Colour target)
+            {
+                int count = 0;
+                for (int y = 0; y < image.getHeight(); ++y)
+                    for (int x = 0; x < image.getWidth(); ++x)
+                        if (image.getPixelAt (x, y) == target) ++count;
+                return count;
+            };
+            const int meterGreenPixels = selectedModule == "Clip-zone meters"
+                ? colorPixels (mfui::meterZoneColour (mfui::MeterZone::green)) : 0;
+            const int meterAmberPixels = selectedModule == "Clip-zone meters"
+                ? colorPixels (mfui::meterZoneColour (mfui::MeterZone::amber)) : 0;
+            const int meterRedPixels = selectedModule == "Clip-zone meters"
+                ? colorPixels (mfui::meterZoneColour (mfui::MeterZone::red)) : 0;
+            juce::String metadata = "{\n"
+                "  \"name\": \"" + name + "\",\n"
+                "  \"scale\": " + juce::String (scale, 2) + ",\n"
+                "  \"editorWidth\": " + juce::String (width) + ",\n"
+                "  \"editorHeight\": " + juce::String (height) + ",\n"
+                "  \"imageWidth\": " + juce::String (image.getWidth()) + ",\n"
+                "  \"imageHeight\": " + juce::String (image.getHeight()) + ",\n"
+                "  \"selectedModule\": \"" + selectedModule + "\",\n"
+                "  \"sessionPlaying\": " + juce::String (proc->isSessionPlaying() ? "true" : "false") + ",\n"
+                "  \"hasSession\": " + juce::String (proc->hasSession() ? "true" : "false") + ",\n"
+                "  \"inputSilent\": " + juce::String (proc->isInputSilent() ? "true" : "false") + ",\n"
+                "  \"hasSavedCalibration\": " + juce::String (proc->hasSavedCalibration() ? "true" : "false") + ",\n"
+                "  \"hasCalibrationTakes\": " + juce::String (proc->hasCalibrationTakesForAnalysis() ? "true" : "false") + ",\n"
+                "  \"calibrationModalVisible\": " + juce::String (calibrationModal != nullptr
+                    && calibrationModal->isVisible() ? "true" : "false") + ",\n"
+                "  \"routeText\": \"" + status->getText() + "\",\n"
+                "  \"routeTextFitsPill\": " + juce::String (
+                    juce::GlyphArrangement::getStringWidth (status->getFont(), status->getText())
+                        <= (float) status->getWidth() - 24.0f ? "true" : "false") + ",\n"
+                "  \"routeTooltipHasFullRoute\": " + juce::String (
+                    status->getTooltip().containsIgnoreCase ("USB")
+                        && status->getTooltip().containsIgnoreCase ("CABLE") ? "true" : "false") + ",\n"
+                "  \"routeBounds\": " + rectJson (routeBounds) + ",\n"
+                "  \"routeFontLogicalPx\": " + juce::String (status->getFont().getHeight(), 2) + ",\n"
+                "  \"routeFontDevicePx\": " + juce::String (status->getFont().getHeight() * scale, 2) + ",\n"
+                "  \"controlFontLogicalPx\": " + juce::String (mfui::uiFont (13.0f).getHeight(), 2) + ",\n"
+                "  \"controlFontDevicePx\": " + juce::String (mfui::uiFontDevicePixels (
+                    mfui::uiFont (13.0f).getHeight(), scale), 2) + ",\n"
+                "  \"metadataFontLogicalPx\": " + juce::String (mfui::capsFont (8.0f).getHeight(), 2) + ",\n"
+                "  \"metadataFontDevicePx\": " + juce::String (mfui::uiFontDevicePixels (
+                    mfui::capsFont (8.0f).getHeight(), scale), 2) + ",\n"
+                "  \"deviceScaleFactor\": " + juce::String (scale, 2) + ",\n"
+                "  \"routePaddingLeft\": " + juce::String (status->getBorderSize().getLeft()) + ",\n"
+                "  \"routePaddingRight\": " + juce::String (status->getBorderSize().getRight()) + ",\n"
+                "  \"routeBackground\": \"#111317\",\n"
+                "  \"routeBorder\": \"#2C323E\",\n"
+                "  \"keyboardFocusRingPixels\": " + juce::String (keyboardRingPixels) + ",\n"
+                "  \"mouseFocusRingPixels\": " + juce::String (mouseRingPixels) + ",\n"
+                "  \"meterGreenPixel\": \"#FF4E9F72\",\n"
+                "  \"meterAmberPixel\": \"#FFF2992E\",\n"
+                "  \"meterRedPixel\": \"#FFD95B5B\",\n"
+                "  \"meterGreenPixels\": " + juce::String (meterGreenPixels) + ",\n"
+                "  \"meterAmberPixels\": " + juce::String (meterAmberPixels) + ",\n"
+                "  \"meterRedPixels\": " + juce::String (meterRedPixels) + ",\n"
+                "  \"metricCardHeight\": " + juce::String (SessionBar::metricCardHeight) + ",\n"
+                "  \"metricBottomPadding\": 8,\n"
+                "  \"sessionWidth\": " + juce::String (session->getWidth()) + ",\n"
+                "  \"sessionHeight\": " + juce::String (session->getHeight()) + ",\n"
+                "  \"metricLabelFloorPx\": " + juce::String (mfui::kMetadataTextFloorPx, 1) + ",\n"
+                "  \"metricCards\": " + metricJson + ",\n"
+                "  \"metricLabelBounds\": " + metricLabelJson + ",\n"
+                "  \"metricValueBounds\": " + metricValueJson + ",\n"
+                "  \"metricLabelFontLogicalPx\": " + juce::String (mfui::capsFont (7.8f).getHeight(), 2) + ",\n"
+                "  \"metricValueFontLogicalPx\": " + juce::String (mfui::numFont (9.2f, false).getHeight(), 2) + ",\n"
+                "  \"orderMenuAnchorId\": \"signal-chain-order\",\n"
+                "  \"orderMenuAnchorBounds\": " + rectJson (orderBounds) + ",\n"
+                "  \"chainControlsDockedInOrder\": " + juce::String (chainControlsDockedInOrder ? "true" : "false") + ",\n"
+                "  \"limiterBeforeGlobal\": " + juce::String (limiterBeforeGlobal ? "true" : "false") + ",\n"
+                "  \"chainRightFadeExpected\": " + juce::String (chainRightFadeExpected ? "true" : "false") + ",\n"
+                "  \"chainRightFadePixelPass\": " + juce::String (chainRightFadePixelPass ? "true" : "false") + ",\n"
+                "  \"chainDropLandedAtRequestedGap\": " + juce::String (chainDropLandedAtRequestedGap ? "true" : "false") + ",\n"
+                "  \"calibrationSkipDisabled\": " + juce::String (calibrationSkipDisabled ? "true" : "false") + ",\n"
+                "  \"deesserGraphBounds\": " + rectJson (graphBounds) + ",\n"
+                "  \"deesserGraphTitle\": \"SIBILANCE ATTENUATION\",\n"
+                "  \"deesserGraphAboveDials\": " + juce::String (graphAbove ? "true" : "false") + ",\n"
+                "  \"deesserGraphVisibleInViewport\": " + juce::String (deesserGraphVisibleInViewport ? "true" : "false") + ",\n"
+                "  \"deesserDialsVisibleInViewport\": " + juce::String (deesserDialsVisibleInViewport ? "true" : "false") + ",\n"
+                "  \"scopeLabels\": " + scopeLabelJson + ",\n"
+                "  \"scopeLabelsNonOverlapping\": " + juce::String (scopeLabelsNonOverlapping ? "true" : "false") + ",\n"
+                "  \"limiterPinned\": " + juce::String (limiterPinned ? "true" : "false") + ",\n"
+                "  \"limiterPinBounds\": " + rectJson (limiterPinBounds) + ",\n"
+                "  \"limiterVisibleInViewport\": " + juce::String (limiterVisibleInViewport ? "true" : "false") + ",\n"
+                "  \"clarityEnabled\": " + juce::String (clarityEnabled ? "true" : "false") + ",\n"
+                "  \"clarityStatusDotBounds\": " + rectJson (clarityDotBounds) + ",\n"
+                "  \"clarityStatusDotHollow\": " + juce::String (clarityStatusDotHollow ? "true" : "false") + ",\n"
+                "  \"clarityStatusDotOutlinePixels\": " + juce::String (clarityStatusDotOutlinePixels) + ",\n"
+                "  \"clarityDragHandleBounds\": " + rectJson (clarityHandleBounds) + ",\n"
+                "  \"insertedModules\": " + insertedModulesJson + ",\n"
+                "  \"visibleModules\": " + visibleModulesJson + ",\n"
+                "  \"horizontalScrollActive\": " + juce::String (horizontalScrollActive ? "true" : "false") + ",\n"
+                "  \"dropMarkerVisible\": " + juce::String (dropMarkerVisible ? "true" : "false") + ",\n"
+                "  \"dropIndicatorGap\": " + juce::String (chainBar != nullptr ? chainBar->dropIndicatorGap() : -1) + ",\n"
+                "  \"chainOrderWarningVisible\": " + juce::String (chainOrderWarningVisible ? "true" : "false") + "\n"
+                "}\n";
+            jsonFile.deleteFile();
+            juce::FileOutputStream jsonStream (jsonFile);
+            saved = saved && jsonStream.openedOk() && jsonStream.writeText (metadata, false, false, nullptr);
+            if (! saved) std::printf ("UI audit image/metadata write failed for %s\n", name.toRawUTF8());
+            return saved;
+        };
+
+        auto collectPopupWindows = [] (auto&& self, juce::Component& root,
+                                       std::vector<juce::Component*>& found) -> void
+        {
+            if (root.getName() == "menu"
+                && std::find (found.begin(), found.end(), &root) == found.end())
+                found.push_back (&root);
+            for (int i = 0; i < root.getNumChildComponents(); ++i)
+                self (self, *root.getChildComponent (i), found);
+        };
+        auto capturePopup = [&] (const juce::String& name, float scale, int width, int height,
+                                const juce::String& anchorId, juce::Rectangle<int> anchorBounds,
+                                std::function<void()> openMenu)
+        {
+            editor->setSize (width, height);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+            anchorBounds = anchorId == "signal-chain-order" && orderButton != nullptr
+                ? orderButton->getScreenBounds() : anchorBounds;
+            openMenu();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            auto& desktop = juce::Desktop::getInstance();
+            auto findPopups = [&]
+            {
+                std::vector<juce::Component*> result;
+                collectPopupWindows (collectPopupWindows, *editor, result);
+                for (int i = 0; i < desktop.getNumComponents(); ++i)
+                    if (auto* root = desktop.getComponent (i))
+                        collectPopupWindows (collectPopupWindows, *root, result);
+                return result;
+            };
+            auto popups = findPopups();
+            if (popups.empty())
+            {
+                std::printf ("UI audit popup missing for %s (desktop components=%d)\n",
+                             name.toRawUTF8(), desktop.getNumComponents());
+                juce::PopupMenu::dismissAllActiveMenus();
+                return false;
+            }
+            const auto editorScreenBounds = editor->getScreenBounds();
+            const auto popupIt = std::min_element (popups.begin(), popups.end(),
+                [&] (const juce::Component* a, const juce::Component* b)
+                {
+                    return std::abs (a->getScreenBounds().getX() - anchorBounds.getX())
+                         < std::abs (b->getScreenBounds().getX() - anchorBounds.getX());
+                });
+            const auto popupBounds = (*popupIt)->getScreenBounds();
+            auto captureBounds = editorScreenBounds;
+            for (auto* popup : popups)
+                captureBounds = captureBounds.getUnion (popup->getScreenBounds());
+            const auto editorImage = editor->createComponentSnapshot (editor->getLocalBounds(), true, scale);
+            juce::Image image (juce::Image::ARGB,
+                juce::jmax (1, juce::roundToInt ((float) captureBounds.getWidth() * scale)),
+                juce::jmax (1, juce::roundToInt ((float) captureBounds.getHeight() * scale)), true);
+            {
+                juce::Graphics composite (image);
+                composite.fillAll (mfui::kBg);
+                composite.drawImageAt (editorImage,
+                    juce::roundToInt ((float) (editorScreenBounds.getX() - captureBounds.getX()) * scale),
+                    juce::roundToInt ((float) (editorScreenBounds.getY() - captureBounds.getY()) * scale));
+                for (auto* popup : popups)
+                {
+                    const auto popupImage = popup->createComponentSnapshot (popup->getLocalBounds(), true, scale);
+                    const auto bounds = popup->getScreenBounds();
+                    composite.drawImageAt (popupImage,
+                        juce::roundToInt ((float) (bounds.getX() - captureBounds.getX()) * scale),
+                        juce::roundToInt ((float) (bounds.getY() - captureBounds.getY()) * scale));
+                }
+            }
+            const auto pngFile = outDir.getChildFile (name + ".png");
+            const auto jsonFile = outDir.getChildFile (name + ".json");
+            pngFile.deleteFile();
+            juce::FileOutputStream pngStream (pngFile);
+            juce::PNGImageFormat pngFormat;
+            bool saved = pngStream.openedOk() && pngFormat.writeImageToStream (image, pngStream);
+            const int anchorDelta = std::abs (popupBounds.getX() - anchorBounds.getX());
+            juce::String insertedModules = "[";
+            juce::String visibleModules = "[";
+            bool firstInsertedModule = true, firstVisibleModule = true;
+            for (int module = 0; module < moduleCount; ++module)
+            {
+                if (proc->isModuleInserted (module))
+                {
+                    if (! firstInsertedModule) insertedModules += ",";
+                    insertedModules += juce::String (module);
+                    firstInsertedModule = false;
+                }
+                if (chainBar != nullptr && ! chainBar->rowBounds (module).isEmpty())
+                {
+                    if (! firstVisibleModule) visibleModules += ",";
+                    visibleModules += juce::String (module);
+                    firstVisibleModule = false;
+                }
+            }
+            insertedModules += "]";
+            visibleModules += "]";
+            int availableInsertionGroups = 0;
+            for (int group = 0; group < 3; ++group)
+            {
+                bool hasAvailableModule = false;
+                for (int module = 0; module < moduleCount - 1; ++module)
+                    hasAvailableModule = hasAvailableModule
+                        || (! proc->isModuleInserted (module) && moduleDisplayGroup (module) == group);
+                if (hasAvailableModule) ++availableInsertionGroups;
+            }
+            juce::String popupBoundsJson = "[";
+            juce::String popupBoundsInCaptureJson = "[";
+            int popupAccentPixels = 0;
+            int popupBackgroundPixels = 0;
+            bool popupCornersClear = true;
+            for (size_t i = 0; i < popups.size(); ++i)
+            {
+                if (i > 0) { popupBoundsJson += ","; popupBoundsInCaptureJson += ","; }
+                const auto bounds = popups[i]->getScreenBounds();
+                popupBoundsJson += rectJson (bounds);
+                const auto relative = juce::Rectangle<int> (bounds.getX() - captureBounds.getX(),
+                    bounds.getY() - captureBounds.getY(), bounds.getWidth(), bounds.getHeight());
+                popupBoundsInCaptureJson += rectJson (relative);
+                const int x0 = juce::roundToInt ((float) relative.getX() * scale);
+                const int y0 = juce::roundToInt ((float) relative.getY() * scale);
+                const int x1 = juce::jmin (image.getWidth(), juce::roundToInt ((float) relative.getRight() * scale));
+                const int y1 = juce::jmin (image.getHeight(), juce::roundToInt ((float) relative.getBottom() * scale));
+                if (x1 > x0 && y1 > y0)
+                    popupCornersClear = popupCornersClear
+                        && image.getPixelAt (x0, y0) != juce::Colours::white
+                        && image.getPixelAt (x1 - 1, y0) != juce::Colours::white
+                        && image.getPixelAt (x0, y1 - 1) != juce::Colours::white
+                        && image.getPixelAt (x1 - 1, y1 - 1) != juce::Colours::white;
+                for (int y = juce::jmax (0, y0); y < y1; ++y)
+                    for (int x = juce::jmax (0, x0); x < x1; ++x)
+                    {
+                        const auto pixel = image.getPixelAt (x, y);
+                        if (pixel == mfui::kAccentFill) ++popupAccentPixels;
+                        if (pixel == mfui::kControl) ++popupBackgroundPixels;
+                    }
+            }
+            popupBoundsJson += "]";
+            popupBoundsInCaptureJson += "]";
+            juce::String metadata = "{\n"
+                "  \"name\": \"" + name + "\",\n"
+                "  \"captureType\": \"popup\",\n"
+                "  \"scale\": " + juce::String (scale, 2) + ",\n"
+                "  \"editorWidth\": " + juce::String (editor->getWidth()) + ",\n"
+                "  \"editorHeight\": " + juce::String (editor->getHeight()) + ",\n"
+                "  \"imageWidth\": " + juce::String (image.getWidth()) + ",\n"
+                "  \"imageHeight\": " + juce::String (image.getHeight()) + ",\n"
+                "  \"editorBoundsInCapture\": " + rectJson ({ editorScreenBounds.getX() - captureBounds.getX(),
+                    editorScreenBounds.getY() - captureBounds.getY(), editorScreenBounds.getWidth(), editorScreenBounds.getHeight() }) + ",\n"
+                "  \"anchorId\": \"" + anchorId + "\",\n"
+                "  \"anchorBounds\": " + rectJson (anchorBounds) + ",\n"
+                "  \"popupBounds\": " + rectJson (popupBounds) + ",\n"
+                "  \"popupBoundsList\": " + popupBoundsJson + ",\n"
+                "  \"popupBoundsWithinCapture\": " + popupBoundsInCaptureJson + ",\n"
+                "  \"popupCount\": " + juce::String ((int) popups.size()) + ",\n"
+                "  \"popupAccentPixels\": " + juce::String (popupAccentPixels) + ",\n"
+                "  \"popupBackgroundPixels\": " + juce::String (popupBackgroundPixels) + ",\n"
+                "  \"popupCornersClear\": " + juce::String (popupCornersClear ? "true" : "false") + ",\n"
+                "  \"availableInsertionGroups\": " + juce::String (availableInsertionGroups) + ",\n"
+                "  \"hoveredInsertionGap\": " + juce::String (chainBar != nullptr
+                    ? chainBar->hoveredGapIndex() : -1) + ",\n"
+                "  \"anchorDeltaPx\": " + juce::String (anchorDelta) + ",\n"
+                "  \"insertedModules\": " + insertedModules + ",\n"
+                "  \"visibleModules\": " + visibleModules + ",\n"
+                "  \"horizontalScrollActive\": " + juce::String (chainBar != nullptr
+                    && chainViewport != nullptr && chainBar->getWidth() > chainViewport->getWidth()
+                    ? "true" : "false") + ",\n"
+                "  \"captureBounds\": " + rectJson (captureBounds) + ",\n"
+                "  \"popupOffsetWithinCapture\": ["
+                    + juce::String (popupBounds.getX() - captureBounds.getX()) + ","
+                    + juce::String (popupBounds.getY() - captureBounds.getY()) + "]\n"
+                "}\n";
+            jsonFile.deleteFile();
+            juce::FileOutputStream jsonStream (jsonFile);
+            saved = saved && jsonStream.openedOk() && jsonStream.writeText (metadata, false, false, nullptr);
+            juce::PopupMenu::dismissAllActiveMenus();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+            if (! saved) std::printf ("UI audit popup image/metadata write failed for %s\n", name.toRawUTF8());
+            return saved;
+        };
+        auto capturePopupStyleProbe = [&]
+        {
+            constexpr int popupWidth = 250;
+            constexpr int popupHeight = 76;
+            ConsoleLookAndFeel popupLook;
+            juce::Image image (juce::Image::RGB, popupWidth, popupHeight, true);
+            {
+                juce::Graphics g (image);
+                g.fillAll (mfui::kBg);
+                popupLook.drawPopupMenuBackground (g, popupWidth, popupHeight);
+                popupLook.drawPopupMenuItem (g, { 0, 0, popupWidth, 36 }, false, true, false,
+                    false, true, "Cleanup", {}, nullptr, nullptr);
+                popupLook.drawPopupMenuItem (g, { 0, 36, popupWidth, 36 }, false, true, true,
+                    false, false, "Tone & Dynamics", {}, nullptr, nullptr);
+            }
+            int accentPixels = 0;
+            int backgroundPixels = 0;
+            const auto expectedHover = mfui::kAccentFill.overlaidWith (mfui::kControl);
+            const auto nearColour = [] (juce::Colour a, juce::Colour b)
+            {
+                return std::abs ((int) a.getRed() - (int) b.getRed())
+                     + std::abs ((int) a.getGreen() - (int) b.getGreen())
+                     + std::abs ((int) a.getBlue() - (int) b.getBlue()) <= 12;
+            };
+            for (int y = 0; y < popupHeight; ++y)
+                for (int x = 0; x < popupWidth; ++x)
+                {
+                    const auto pixel = image.getPixelAt (x, y);
+                    if (nearColour (pixel, expectedHover)) ++accentPixels;
+                    if (pixel == mfui::kControl) ++backgroundPixels;
+                }
+            int idealWidth = 0;
+            int idealHeight = 0;
+            popupLook.getIdealPopupMenuItemSize ("Tone & Dynamics", false, 32,
+                                                  idealWidth, idealHeight);
+            const auto pngFile = outDir.getChildFile ("13_popup_style_probe_100.png");
+            const auto jsonFile = outDir.getChildFile ("13_popup_style_probe_100.json");
+            juce::FileOutputStream stream (pngFile);
+            juce::PNGImageFormat pngFormat;
+            bool saved = stream.openedOk() && pngFormat.writeImageToStream (image, stream);
+            juce::String metadata = "{\n"
+                "  \"name\": \"13_popup_style_probe_100\",\n"
+                "  \"captureType\": \"popup-style-probe\",\n"
+                "  \"imageWidth\": 250,\n"
+                "  \"imageHeight\": 76,\n"
+                "  \"popupRadius\": 8,\n"
+                "  \"rowHorizontalInset\": 12,\n"
+                "  \"itemFontLogicalPx\": " + juce::String (popupLook.getPopupMenuFont().getHeight(), 2) + ",\n"
+                "  \"idealItemWidth\": " + juce::String (idealWidth) + ",\n"
+                "  \"idealItemHeight\": " + juce::String (idealHeight) + ",\n"
+                "  \"accentPixels\": " + juce::String (accentPixels) + ",\n"
+                "  \"backgroundPixels\": " + juce::String (backgroundPixels) + ",\n"
+                "  \"roundedCornerClear\": " + juce::String (image.getPixelAt (0, 0) == mfui::kBg ? "true" : "false") + "\n"
+                "}\n";
+            jsonFile.deleteFile();
+            juce::FileOutputStream jsonStream (jsonFile);
+            saved = saved && jsonStream.openedOk() && jsonStream.writeText (metadata, false, false, nullptr);
+            if (! saved) std::printf ("UI audit popup style probe failed to save\n");
+            return saved;
+        };
+
+        auditArtifactsSaved = auditArtifactsSaved && orderButton != nullptr && chainBar != nullptr
+            && meterCard != nullptr && calibrationModal != nullptr;
+        editor->selectModule ((int) Module::gate);
+        auditArtifactsSaved = auditArtifactsSaved
+            && capture ("01_main_idle_min_100", 1.0f, 800, 640, "Main idle", deEsserAboveDials)
+            && capture ("01_main_idle_min_200", 2.0f, 800, 640, "Main idle", deEsserAboveDials)
+            && capture ("02_main_idle_wide_100", 1.0f, 1366, 1000, "Main idle", deEsserAboveDials)
+            && capture ("02_main_idle_wide_150", 1.5f, 1366, 1000, "Main idle", deEsserAboveDials)
+            && capture ("02_main_idle_wide_200", 2.0f, 1366, 1000, "Main idle", deEsserAboveDials);
+
+        for (int module = 0; module < moduleCount; ++module)
+            proc->setModuleInserted (module, true);
+        proc->getAPVTS().getParameter (moduleEnabledId ((int) Module::clarity))
+            ->setValueNotifyingHost (0.0f);
+        chainBar->refreshEnabledStates();
+        editor->selectModule ((int) Module::deEsser);
+        auditArtifactsSaved = auditArtifactsSaved && deEsserAboveDials
+            && capture ("03_de_esser_min_100", 1.0f, 800, 640, "De-Esser", true, scrollDeEsserGraphIntoView)
+            && capture ("03_de_esser_min_200", 2.0f, 800, 640, "De-Esser", true, scrollDeEsserGraphIntoView)
+            && capture ("04_de_esser_wide_100", 1.0f, 1366, 1000, "De-Esser", true,
+                [&] { if (consoleViewport != nullptr) consoleViewport->setViewPosition (0, 0); })
+            && capture ("04_de_esser_wide_150", 1.5f, 1366, 1000, "De-Esser", true)
+            && capture ("04_de_esser_wide_200", 2.0f, 1366, 1000, "De-Esser", true);
+        editor->selectModule ((int) Module::clarity);
+        auditArtifactsSaved = auditArtifactsSaved
+            && capture ("05_chain_disabled_selected_100", 1.0f, 1366, 1000, "Clarity disabled", true)
+            && capture ("05_chain_disabled_selected_200", 2.0f, 1366, 1000, "Clarity disabled", true);
+
+        for (const auto& popupCase : std::array<std::tuple<const char*, float, int, int>, 4> {{
+                 { "06_order_popup_open_min_100", 1.0f, 800, 640 },
+                 { "06_order_popup_open_min_200", 2.0f, 800, 640 },
+                 { "06_order_popup_open_wide_100", 1.0f, 1366, 1000 },
+                 { "06_order_popup_open_wide_200", 2.0f, 1366, 1000 } }})
+            auditArtifactsSaved = capturePopup (std::get<0> (popupCase), std::get<1> (popupCase),
+                std::get<2> (popupCase), std::get<3> (popupCase), "signal-chain-order", {},
+                [&] { chainBar->openOrderMenu (orderButton); }) && auditArtifactsSaved;
+        auditArtifactsSaved = capturePopupStyleProbe() && auditArtifactsSaved;
+
+        const std::array<int, 6> auditUninsertedModules {
+            (int) Module::click, (int) Module::clarity, (int) Module::echo,
+            (int) Module::eq, (int) Module::pitch, (int) Module::reverb
+        };
+        for (const int module : auditUninsertedModules)
+        {
+            proc->setModuleInserted (module, false);
+            proc->getAPVTS().getParameter (moduleEnabledId (module))->setValueNotifyingHost (0.0f);
+        }
+        chainBar->setSelected ((int) Module::gate);
+        chainBar->refreshEnabledStates();
+        editor->setSize (800, 640);
+        const auto gateRow = chainBar->rowBounds ((int) Module::gate);
+        const auto denoiseRow = chainBar->rowBounds ((int) Module::denoise);
+        const int insertGapX = (gateRow.getRight() + denoiseRow.getX()) / 2;
+        const auto insertAnchor = chainBar->localAreaToGlobal (
+            juce::Rectangle<int> (insertGapX - 2, gateRow.getY(), 4, gateRow.getHeight()));
+        auto openInsertPopover = [&]
+        {
+            const juce::Point<float> pos ((float) insertGapX, (float) gateRow.getCentreY());
+            const auto hoverTime = juce::Time::getCurrentTime();
+            const juce::MouseEvent moveEvent (mouseSource, pos, juce::ModifierKeys(), 1.0f,
+                0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, hoverTime, pos, hoverTime, 0, false);
+            chainBar->mouseMove (moveEvent);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (140);
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent event (mouseSource, pos,
+                juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+                0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, now, pos, now, 1, false);
+            chainBar->mouseDown (event);
+        };
+        for (const auto& popupCase : std::array<std::tuple<const char*, float, int, int>, 4> {{
+                 { "09_add_plugin_popover_min_100", 1.0f, 800, 640 },
+                 { "09_add_plugin_popover_min_200", 2.0f, 800, 640 },
+                 { "09_add_plugin_popover_wide_100", 1.0f, 1366, 1000 },
+                 { "09_add_plugin_popover_wide_200", 2.0f, 1366, 1000 } }})
+            auditArtifactsSaved = capturePopup (std::get<0> (popupCase), std::get<1> (popupCase),
+                std::get<2> (popupCase), std::get<3> (popupCase), "signal-chain-insertion-gap", insertAnchor,
+                openInsertPopover) && auditArtifactsSaved;
+
+        for (const int module : auditUninsertedModules)
+            if (module != (int) Module::clarity)
+            {
+                proc->setModuleInserted (module, true);
+                proc->getAPVTS().getParameter (moduleEnabledId (module))->setValueNotifyingHost (1.0f);
+            }
+        chainBar->refreshEnabledStates();
+
+        const auto gateRowForDrag = chainBar->rowBounds ((int) Module::gate);
+        const auto compressorRowForDrag = chainBar->rowBounds ((int) Module::compressor);
+        const auto deesserRowForDrag = chainBar->rowBounds ((int) Module::deEsser);
+        const juce::Point<float> dragStart ((float) gateRowForDrag.getCentreX(),
+                                            (float) gateRowForDrag.getCentreY());
+        const juce::Point<float> dragTarget ((float) ((compressorRowForDrag.getRight()
+            + deesserRowForDrag.getX()) / 2), dragStart.y);
+        const auto chainMouseDown = juce::MouseEvent (mouseSource, dragStart,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, mouseNow, dragStart, mouseNow, 1, false);
+        const auto chainMouseDrag = juce::MouseEvent (mouseSource, dragTarget,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, mouseNow, dragStart, mouseNow, 1, true);
+        chainBar->mouseDown (chainMouseDown);
+        chainBar->mouseDrag (chainMouseDrag);
+        auditArtifactsSaved = chainBar->isDraggingModule() && chainBar->dropIndicatorGap() >= 0
+            && capture ("10_chain_drop_marker_100", 1.0f, 1366, 1000,
+                "Chain drag marker", deEsserAboveDials) && auditArtifactsSaved;
+        const auto chainMouseUp = juce::MouseEvent (mouseSource, dragTarget,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, chainBar, chainBar, mouseNow, dragStart, mouseNow, 1, true);
+        chainBar->mouseUp (chainMouseUp);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (80);
+        auditArtifactsSaved = capture ("11_chain_custom_order_warning_100", 1.0f, 1366, 1000,
+            "Custom chain order warning", deEsserAboveDials) && auditArtifactsSaved;
+        chainBar->resetOrder();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+        proc->setModuleInserted ((int) Module::clarity, true);
+        chainBar->refreshEnabledStates();
+        const int savedChainViewportX = chainViewport->getViewPositionX();
+        chainViewport->setViewPosition (juce::jmax (0, chainBar->getWidth() - chainViewport->getWidth()), 0);
+        auditArtifactsSaved = capture ("12_chain_limiter_pin_100", 1.0f, 1366, 1000,
+            "Limiter pin at chain end", deEsserAboveDials) && auditArtifactsSaved;
+        chainViewport->setViewPosition (savedChainViewportX, 0);
+
+        proc->setPlayConfigDetails (2, 2, 48000.0, 256);
+        proc->prepareToPlay (48000.0, 256);
+        {
+            juce::AudioBuffer<float> auditSignal (2, 256);
+            juce::MidiBuffer midi;
+            for (int sample = 0; sample < auditSignal.getNumSamples(); ++sample)
+            {
+                const float value = 0.12f * std::sin (juce::MathConstants<float>::twoPi
+                    * 220.0f * (float) sample / 48000.0f);
+                auditSignal.setSample (0, sample, value);
+                auditSignal.setSample (1, sample, value);
+            }
+            proc->processBlock (auditSignal, midi);
+        }
+        auditArtifactsSaved = capture ("07_meters_clip_zone_100", 1.0f, 1366, 1000, "Clip-zone meters", true,
+            [&] { meterCard->setState (-1.0f, 0.5f, 14.0f, -8.0f, 0.5f); }) && auditArtifactsSaved;
+        auditArtifactsSaved = capture ("07_meters_clip_zone_200", 2.0f, 1366, 1000, "Clip-zone meters", true,
+            [&] { meterCard->setState (-1.0f, 0.5f, 14.0f, -8.0f, 0.5f); }) && auditArtifactsSaved;
+
+        auditArtifactsSaved = capture ("08_button_mouse_clicked_100", 1.0f, 1366, 1000,
+            "Mouse-activated Live", true, [&] { liveState->mouseDown (mouseDown); }) && auditArtifactsSaved;
+        auditArtifactsSaved = capture ("08_button_mouse_clicked_200", 2.0f, 1366, 1000,
+            "Mouse-activated Live", true, [&] { liveState->mouseDown (mouseDown); }) && auditArtifactsSaved;
+
+        const auto sessionWav = outDir.getChildFile ("audit_session.wav");
+        proc->setPlayConfigDetails (2, 2, 48000.0, 256);
+        proc->prepareToPlay (48000.0, 256);
+        {
+            std::unique_ptr<juce::OutputStream> output (sessionWav.createOutputStream().release());
+            juce::WavAudioFormat wav;
+            auto options = juce::AudioFormatWriterOptions().withSampleRate (48000.0)
+                .withNumChannels (1).withBitsPerSample (24);
+            auto writer = output != nullptr ? wav.createWriterFor (output, options) : nullptr;
+            if (writer != nullptr)
+            {
+                juce::AudioBuffer<float> data (1, 48000);
+                for (int i = 0; i < data.getNumSamples(); ++i)
+                    data.setSample (0, i, 0.12f * std::sin (juce::MathConstants<float>::twoPi
+                        * 220.0f * (float) i / 48000.0f));
+                auditArtifactsSaved = writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples())
+                    && auditArtifactsSaved;
+            }
+            else auditArtifactsSaved = false;
+        }
+        bool sessionLoaded = false, importFinished = false;
+        juce::String importMessage;
+        auditArtifactsSaved = proc->startSessionImport (sessionWav) && auditArtifactsSaved;
+        for (int i = 0; i < 600 && ! importFinished; ++i)
+        {
+            importFinished = proc->collectSessionImport (importMessage, sessionLoaded);
+            if (! importFinished) juce::Thread::sleep (5);
+        }
+        auditArtifactsSaved = importFinished && sessionLoaded && auditArtifactsSaved;
+        session->refresh();
+        proc->requestSessionPlay();
+        {
+            juce::MidiBuffer midi;
+            for (int block = 0; block < 24 && ! proc->isSessionPlaying(); ++block)
+            {
+                juce::AudioBuffer<float> audio (2, 256);
+                audio.clear();
+                proc->processBlock (audio, midi);
+            }
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        if (! sessionLoaded || ! proc->isSessionPlaying())
+            std::printf ("UI audit session setup failed (loaded=%d playing=%d message=%s)\n",
+                         sessionLoaded ? 1 : 0, proc->isSessionPlaying() ? 1 : 0, importMessage.toRawUTF8());
+        auditArtifactsSaved = proc->isSessionPlaying() && auditArtifactsSaved;
+        auditArtifactsSaved = capture ("session_audition_100", 1.0f, 1366, 1000,
+            "Session audition", deEsserAboveDials) && auditArtifactsSaved;
+        proc->requestSessionStopPlayback();
+        {
+            juce::MidiBuffer midi;
+            for (int block = 0; block < 4 && proc->isSessionPlaying(); ++block)
+            {
+                juce::AudioBuffer<float> audio (2, 256);
+                audio.clear();
+                proc->processBlock (audio, midi);
+            }
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+
+        calibrationModal->setState (CalibrationModal::Mode::prep, CalibrationTake::noise,
+                                    0, 0.0f, 4, {}, false, false);
+        calibrationModal->setVisible (true);
+        calibrationModal->toFront (true);
+        auditArtifactsSaved = capture ("calibration_step1_100", 1.0f, 1366, 1000,
+            "Guided calibration Step 1", deEsserAboveDials) && auditArtifactsSaved;
+        auditArtifactsSaved = capture ("calibration_step1_200", 2.0f, 1366, 1000,
+            "Guided calibration Step 1", deEsserAboveDials) && auditArtifactsSaved;
+        calibrationModal->setVisible (false);
+
+        std::array<float, 513> restoredNoise {};
+        restoredNoise.fill (1.0e-8f);
+        proc->setNoiseProfile (restoredNoise);
+        proc->clearCalibrationTakes();
+        proc->applyAutoValues (turdpolish::AutoValues {});
+        session->refresh();
+        auditArtifactsSaved = capture ("calibration_restored_100", 1.0f, 1366, 1000,
+            "Restored parameters only", deEsserAboveDials) && auditArtifactsSaved;
+        auditArtifactsSaved = capture ("calibration_restored_200", 2.0f, 1366, 1000,
+            "Restored parameters only", deEsserAboveDials) && auditArtifactsSaved;
+        if (! auditArtifactsSaved)
+            std::printf ("TURDPOLISH_UI_AUDIT did not complete all required captures\n");
+    }
     check->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
     const bool ok = check->isVisible() && liveState->isVisible() && help->isVisible()
-        && hintVisible && routeTooltip && quickSlots && directRouteIsTruthful
-        && layoutFits && responsiveHeadersFit && tallStandaloneHeadersFit && wideMicSnapshotSaved && tallMicSnapshotSaved
-        && micSnapshotSaved && signalCheckOpened;
+        && hintVisible && routeTooltip && routeTextFits && quickSlots && directRouteIsTruthful
+        && layoutFits && responsiveHeadersFit && tallStandaloneHeadersFit && routePill && optionsVisible
+        && keyboardFocusRing && mouseFocusRingSuppressed
+        && keyboardRingPixels > 0 && mouseRingPixels == 0
+        && statusDotClickToggles
+        && chainAdjacentDropNoSkip
+        && scopeLabelsNoOverlap
+        && wideMicSnapshotSaved && tallMicSnapshotSaved
+        && micSnapshotSaved && signalCheckOpened && auditArtifactsSaved;
     if (! ok)
         std::printf ("FAIL: microphone connection check (visible=%d hint=%d quick-slots=%d layout=%d screenshot=%d opened=%d text=%s)\n",
                      check->isVisible() ? 1 : 0, hintVisible ? 1 : 0, quickSlots ? 1 : 0,
-                     layoutFits ? 1 : 0, micSnapshotSaved ? 1 : 0,
+                     layoutFits ? 1 : 0, micSnapshotSaved && auditArtifactsSaved ? 1 : 0,
                      signalCheckOpened ? 1 : 0, status->getText().toRawUTF8());
     editor.reset();
     return ok ? 0 : 1;
