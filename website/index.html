@@ -32,7 +32,6 @@
         <a href="#features">Features</a>
         <a href="#updates">Updates</a>
         <a href="#presets-and-effects">Presets & effects</a>
-        <a href="#creative-sound">Creative sound</a>
         <a href="#video">Video</a>
         <a href="#how-it-works">How it works</a>
         <a href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md">Documentation</a>
@@ -74,32 +73,6 @@
         <div class="capability"><span class="cap-icon"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span><div><h2>Flexible routing</h2><p>Standalone app or VST3 host.</p></div></div>
       </div>
     </div>
-    <section class="updates-section" id="updates" aria-labelledby="updates-title">
-      <div class="shell section">
-        <div class="section-heading updates-heading">
-          <div class="eyebrow"><span class="eyebrow-line"></span> PRODUCT NEWS</div>
-          <h2 id="updates-title">What changed. What’s next.</h2>
-          <p>Notes from the TurdPolish workbench, including recent improvements and what’s currently in progress.</p>
-        </div>
-        <div class="updates-grid">
-          <article class="update-card">
-            <div class="update-meta"><span class="update-status">Recent work</span><span class="update-category">CONSOLE</span></div>
-            <h3>A more direct voice console</h3>
-            <p>Routing, session audition, calibration readings, live meters, and the processor chain now sit in one workflow. The chain stays visible while you work in a processor.</p>
-          </article>
-          <article class="update-card">
-            <div class="update-meta"><span class="update-status">Recent work</span><span class="update-category">PRESETS</span></div>
-            <h3>One pool for presets and effects</h3>
-            <p>Factory and saved presets share one list, with quick-switch slots and a clear Modified state. Optional processors can be added to the same chain.</p>
-          </article>
-          <article class="update-card update-card-next">
-            <div class="update-meta"><span class="update-status in-progress">In progress</span><span class="update-category">NEXT UP</span></div>
-            <h3>More clarity through the workflow</h3>
-            <p>Ongoing work is focused on calibration feedback, processor ordering, and readable controls across window sizes.</p>
-          </article>
-        </div>
-      </div>
-    </section>
     <section class="section shell" id="features">
       <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Browse the processors in the same four groups used by the app. Add optional modules, arrange the chain, and keep the Limiter at the end. Screenshots show example settings.</p></div>
       <div class="chain-stages" aria-label="Processing groups in signal order">
@@ -160,23 +133,12 @@
       <div class="shell section preset-layout">
         <div class="preset-copy">
           <div class="eyebrow"><span class="eyebrow-line"></span> ONE PRESET POOL</div>
-          <h2 id="presets-title">Make the sound yours.</h2>
-          <p>Factory and user presets share one pool. Factory presets stay protected. Save changes as a new user preset, then choose any factory or saved preset for either quick-switch slot.</p>
-          <ul><li><strong>Preset status</strong> shows the active preset and its enabled effects. Manual changes add a Modified label.</li><li><strong>Quick switch</strong> toggles between two selected presets with Ctrl+Alt+F11 in the standalone app.</li><li><strong>Community sharing</strong> imports and exports processing settings. Learned noise and Reference Match profiles remain local to each user.</li></ul>
-          <p>Pitch Correction, Voice FX, Reverb and the Singing layer are available in the shared processing chain and can be saved with a user preset.</p>
+          <h2 id="presets-title">Keep two sounds one shortcut away.</h2>
+          <p>Factory and user presets share one pool. Factory presets stay protected. Save changes as a new user preset, then assign any two presets to the numbered quick-switch slots.</p>
+          <ul><li><strong>Quick switch</strong> toggles between the two selected presets with Ctrl+Alt+F11 in the standalone app.</li><li><strong>Preset status</strong> shows the active preset and its enabled processors. Manual changes add a Modified label.</li><li><strong>Community sharing</strong> imports and exports processing settings. Learned noise and Reference Match profiles remain local to each user.</li></ul>
+          <p>Choose the preset that fits the moment, then switch back without rebuilding the processing chain.</p>
         </div>
         <figure class="preset-image"><img src="assets/presets.png" alt="TurdPolish console showing the preset chooser, two quick-switch slots, Session Audition, and processor controls" width="880" height="1040" loading="lazy"><figcaption>Preset chooser, quick-switch slots, and current console</figcaption></figure>
-      </div>
-    </section>
-    <section class="creative-section" id="creative-sound" aria-labelledby="creative-title">
-      <div class="shell section creative-layout">
-        <div class="creative-copy">
-          <div class="eyebrow"><span class="eyebrow-line"></span> CREATIVE SOUND</div>
-          <h2 id="creative-title">A little character in the same console.</h2>
-          <p>Turn on the Singing mode from its Sound card to add saturation, doubling and ducked delay. It sits alongside session audition and the processing chain, so the creative sound stays part of the same voice workflow.</p>
-          <p>The capture shows the current app layout, including the Sound card and the visible processor groups.</p>
-        </div>
-        <figure class="creative-image"><img src="assets/creative-sound.png" alt="Current TurdPolish voice console showing the Singing mode Sound card, session audition controls, and processing groups" width="880" height="660" loading="lazy"><figcaption>Singing mode and the current voice console</figcaption></figure>
       </div>
     </section>
     <section class="how-section" id="how-it-works">
@@ -192,6 +154,48 @@
     </section>
     <section class="shell download-section" id="download">
       <div class="download-card"><div><div class="eyebrow"><span class="eyebrow-line"></span> DOWNLOAD</div><h2>Ready to polish your sound?</h2><p>Install the Windows standalone app and VST3, or get the VST3 ZIP for your audio host.</p><p class="download-hint" id="download-hint">Download links open the latest GitHub release.</p><a class="text-link release-link" href="https://github.com/alexander-shch/TurdPolish/releases/latest">Release notes and all files <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></div><div class="download-actions"><a class="button primary" data-release="installer" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Windows installer</a><a class="button secondary-button" data-release="vst3" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> VST3 ZIP</a></div></div>
+    </section>
+    <section class="updates-section" id="updates" aria-labelledby="updates-title">
+      <div class="shell section">
+        <header class="updates-heading">
+          <div class="eyebrow"><span class="eyebrow-line"></span> TURDPOLISH JOURNAL</div>
+          <h2 id="updates-title">Product notes, with the details.</h2>
+          <p>What changed in the app, how the new workflow works, and the checks we’re tackling next.</p>
+        </header>
+        <div class="updates-list">
+          <article class="update-post">
+            <div class="update-meta"><time datetime="2026-12-31">December 31, 2026</time><span class="update-category">CONSOLE · INTERFACE</span></div>
+            <div class="update-body">
+              <h3>One console for setup, listening, and processing</h3>
+              <p>The standalone app now brings microphone routing, Live and Muted, calibration, session audition, signal meters, and processor controls into one workspace. You can check the input and output levels while comparing Before and After playback, then open a processor without losing sight of the chain.</p>
+              <ul><li>The header keeps routing and the live-monitoring state close to calibration and shortcuts.</li><li>Session audition includes playback, looping, Before/After comparison, and WAV load/save controls.</li><li>Calibration readings and input/output meters make the current signal state easier to read.</li></ul>
+            </div>
+          </article>
+          <article class="update-post">
+            <div class="update-meta"><time datetime="2026-12-31">December 31, 2026</time><span class="update-category">PROCESSING CHAIN</span></div>
+            <div class="update-body">
+              <h3>The processor chain is horizontal and grouped</h3>
+              <p>Processors now appear in a horizontal strip above the selected processor’s controls. The app groups them as Cleanup, Tone &amp; Dynamics, Creative, and Safety, so the chain is easier to scan while you work in an inspector.</p>
+              <ul><li>Cleanup includes Gate, Denoise, Plosive Filter, De-Click, and Room Echo Reduction.</li><li>Tone &amp; Dynamics includes EQ, Dynamic EQ, Compressor, De-Esser, Gain Rider, and Clarity.</li><li>Creative includes Pitch Correction, Voice FX, and Reverb. Limiter stays at the end of the chain.</li></ul>
+            </div>
+          </article>
+          <article class="update-post">
+            <div class="update-meta"><time datetime="2026-12-30">December 30, 2026</time><span class="update-category">PRESETS</span></div>
+            <div class="update-body">
+              <h3>Two presets are one shortcut apart</h3>
+              <p>Factory and user presets now share one pool. Factory presets stay protected, while saving your current setup creates a separate user preset. Pick any two presets for the numbered quick-switch slots and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F11</kbd> in the standalone app to toggle between them.</p>
+              <ul><li>The active preset card shows its name and enabled processors, and marks manual edits as Modified.</li><li>Import and export share processing settings. Learned noise and Reference Match profiles remain local to each user.</li><li>Slot assignments are configurable and saved in app settings.</li></ul>
+            </div>
+          </article>
+          <article class="update-post update-post-next">
+            <div class="update-meta"><span class="update-status in-progress">Next checks</span><span class="update-category">UI AUDIT</span></div>
+            <div class="update-body">
+              <h3>Finish the narrow-window and keyboard pass</h3>
+              <p>The next interface pass is focused on making the processor strip and Sound controls dependable at smaller window sizes and from the keyboard. The current UI test run still flags the Sound controls disclosure and processor-chain keyboard/scroll access. We’ll update this note when those checks pass.</p>
+            </div>
+          </article>
+        </div>
+      </div>
     </section>
   </main>
   <footer><div class="shell footer-inner"><a class="brand" href="#top"><img src="assets/dial-mark.svg" alt="" width="32" height="32"><span>TurdPolish</span></a><span>AfterHoursAudio</span><a href="https://github.com/alexander-shch/TurdPolish">GitHub repository ↗</a></div></footer>

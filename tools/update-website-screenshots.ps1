@@ -13,7 +13,7 @@ try {
         eq = 'eq'; compressor = 'compressor'; 'de-esser' = 'de-esser'; limiter = 'limiter'
         plosive = 'plosive'; 'de-click' = 'de-click'; 'dynamic-eq' = 'dynamic-eq'
         'gain-rider' = 'gain-rider'; clarity = 'clarity'; 'room-echo' = 'room-echo'
-        pitch = 'pitch'; 'voice-fx' = 'voice-fx'; reverb = 'reverb'; superstar = 'creative-sound'
+        pitch = 'pitch'; 'voice-fx' = 'voice-fx'; reverb = 'reverb'
     }
     foreach ($entry in $images.GetEnumerator()) {
         $source = "build/ui_site_$($entry.Key).png"

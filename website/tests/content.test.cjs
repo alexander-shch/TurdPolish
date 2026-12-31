@@ -26,16 +26,24 @@ test('all local image references and module tabs have matching assets', () => {
   assert.deepEqual(Object.values(modules).map(module => module.title).sort(), appNames.sort());
 });
 
-test('product news has recent work and an in-progress update', () => {
+test('product updates are detailed blog posts at the end of the page', () => {
   assert.match(html, /href="#updates"/);
-  const updates = html.slice(html.indexOf('id="updates"'), html.indexOf('id="features"'));
+  const updatesIndex = html.indexOf('id="updates"');
+  const downloadIndex = html.indexOf('id="download"');
+  const footerIndex = html.indexOf('<footer');
+  assert.ok(downloadIndex < updatesIndex && updatesIndex < footerIndex);
+  const updates = html.slice(updatesIndex, footerIndex);
   assert.match(updates, /aria-labelledby="updates-title"/);
-  assert.match(updates, /Recent work/);
-  assert.match(updates, /In progress/);
-  assert.match(updates, /processor ordering/i);
+  assert.match(updates, /TURDPOLISH JOURNAL/);
+  assert.equal((updates.match(/<article class="update-post/g) || []).length, 4);
+  assert.match(updates, /Session audition includes playback, looping, Before\/After comparison, and WAV load\/save controls/i);
+  assert.match(updates, /Cleanup, Tone &amp; Dynamics, Creative, and Safety/);
+  assert.match(updates, /numbered quick-switch slots/);
+  assert.match(updates, /Ctrl<\/kbd>\+<kbd>Alt/);
+  assert.match(updates, /Sound controls disclosure and processor-chain keyboard\/scroll access/);
 });
 
-test('preset sharing and creative processors describe the shared processing chain', () => {
+test('presets and quick switch describe saved configurations', () => {
   assert.match(html, /href="#presets-and-effects"/);
   assert.match(html, /id="presets-and-effects"/);
   const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="presets-and-effects"'));
@@ -49,11 +57,10 @@ test('preset sharing and creative processors describe the shared processing chai
   assert.match(chain, /Safety/);
   assert.match(presets, /factory and user presets share one pool/i);
   assert.match(presets, /learned noise and Reference Match profiles remain local/i);
-  const creative = html.slice(html.indexOf('id="creative-sound"'), html.indexOf('id="how-it-works"'));
-  assert.match(html, /href="#creative-sound"/);
-  assert.match(creative, /Singing mode/i);
-  assert.match(creative, /saturation, doubling and ducked delay/i);
-  assert.match(creative, /assets\/creative-sound\.png/);
+  assert.match(presets, /numbered quick-switch slots/i);
+  assert.match(presets, /Ctrl\+Alt\+F11/);
+  assert.match(presets, /switch back without rebuilding the processing chain/i);
+  assert.doesNotMatch(html, /Singing mode|Singing layer|Superstar/);
 });
 
 test('every processor tab opens its own capture and supports keyboard navigation', () => {
@@ -100,7 +107,7 @@ test('mobile processor picker covers the processing chain in groups', () => {
 test('product captures have the expected dimensions', () => {
   const heights = { standalone: 700, presets: 1040, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
     eq: 560, 'dynamic-eq': 560, compressor: 560, 'de-esser': 560, 'gain-rider': 560, clarity: 560,
-    'room-echo': 560, pitch: 254, 'voice-fx': 230, reverb: 230, limiter: 560, 'creative-sound': 660 };
+    'room-echo': 560, pitch: 254, 'voice-fx': 230, reverb: 230, limiter: 560 };
   for (const [name, height] of Object.entries(heights)) {
     const png = fs.readFileSync(path.join(root, 'assets', `${name}.png`));
     assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);

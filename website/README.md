@@ -1,14 +1,14 @@
 # TurdPolish website
 
-This is a static product site. Open `index.html` directly or serve this directory with any local HTTP server. The site has no build step or runtime dependencies.
+This is the static TurdPolish product site linked to the existing `turdpolish` Vercel project. The site has no frontend build step or runtime dependencies.
 
 ## Deploy to Vercel
 
-Create a separate Vercel project with the **Other** framework preset. Set the root directory to `website` if importing the TurdPolish repository. Leave the build command empty and serve the root directory. For a CLI deployment, run `vercel` from this directory, then `vercel --prod` when ready to publish.
+Keep this directory as the Vercel project root. Run the website checks with `node --test website/tests/*.test.cjs` from the repository root before deploying. Production is served at `https://turdpolish.vercel.app`.
 
-The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. Processor captures show the current console with a selected processor. The preset capture shows the preset chooser, quick-switch slots, Session Audition, and processor controls. The main console capture uses synthetic test audio.
+The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. Processor captures show the current console with a selected processor. The preset capture shows the preset chooser, two quick-switch slots, Session Audition, and processor controls. The main console capture uses synthetic test audio.
 
-The Product News cards live in `index.html`. Update their copy and status labels when sharing recent changes or work in progress. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
+The journal entries live in `index.html` after the download section. Each entry has a date or status, a detailed description, and concrete feature notes. Update the posts as work ships or priorities change. The download API resolves the installer and VST3 ZIP from the latest published GitHub release. When release information is unavailable, the links lead to the release page.
 
 ## Public project metrics
 
