@@ -91,8 +91,10 @@ h1 span { color: var(--amber); }
 .frame-dots i { display: block; width: 6px; height: 6px; border-radius: 50%; background: #4A5160; }
 .frame-dots i:first-child { background: var(--amber); }
 .frame-index { color: var(--muted); }
-.console-image { overflow: hidden; aspect-ratio: 880 / 700; background: var(--canvas); }
+.console-image, .capture-image { position: relative; overflow: hidden; container-type: inline-size; }
+.console-image { aspect-ratio: 880 / 700; background: var(--canvas); }
 .console-image img { display: block; width: 100%; height: auto; }
+.capture-version { position: absolute; top: 3.57%; left: 6.36%; width: 13.86%; height: 1.86%; display: flex; align-items: center; overflow: hidden; color: var(--muted); background: #181B21; font: 700 clamp(4.5px, .91cqw, 8px)/1 "Segoe UI", Arial, sans-serif; letter-spacing: .04em; white-space: nowrap; }
 .visual-caption { display: flex; justify-content: space-between; gap: 10px; margin: 11px 1px 0; color: var(--muted); font: 600 9px var(--mono); letter-spacing: .08em; }
 .visual-caption span:first-child { display: flex; align-items: center; gap: 7px; }
 .visual-caption i { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }

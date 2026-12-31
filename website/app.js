@@ -120,7 +120,8 @@ async function setReleaseLinks() {
     if (!response.ok) return;
     const downloads = await response.json();
     if (typeof downloads.version === 'string' && /^\d+\.\d+\.\d+$/.test(downloads.version)) {
-      document.querySelector('#product-version').textContent = `VOICE CONSOLE · V${downloads.version}`;
+      for (const label of document.querySelectorAll('[data-product-version]'))
+        label.textContent = `VOICE CONSOLE · V${downloads.version}`;
     }
     const keys = ['installer', 'vst3'];
     for (const key of keys) {
