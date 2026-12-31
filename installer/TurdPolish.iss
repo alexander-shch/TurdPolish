@@ -61,6 +61,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [UninstallDelete]
 Type: files; Name: "{app}\configure-virtual-mic.flag"
+Type: files; Name: "{app}\run-calibration.flag"
 Type: files; Name: "{app}\playback-defaults.xml"
 
 [Run]

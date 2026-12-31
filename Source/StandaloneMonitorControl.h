@@ -10,6 +10,7 @@ struct StandaloneMicStatus
     juce::String message, action;
     bool inputMuted = false;
     juce::String inputDevice, outputDevice;
+    int availableMicCount = 0;
 };
 
 /** Small interface that lets the Windows standalone shell control local playback
@@ -29,4 +30,6 @@ public:
     virtual void setSignalCheckHandler (std::function<void (juce::Component&)> handler) = 0;
     virtual void setMicStatusHandlers (std::function<StandaloneMicStatus()> read,
                                        std::function<void (juce::Component&)> recover) = 0;
+    virtual void requestAutoCalibration() noexcept {}
+    virtual void setChooseMicHandler (std::function<void (juce::Component&)> handler) { juce::ignoreUnused (handler); }
 };

@@ -162,6 +162,22 @@ public:
     {
         if (micRecoveryHandler) micRecoveryHandler (anchor);
     }
+    void requestAutoCalibration() noexcept override
+    {
+        autoCalibrationRequested.store (true, std::memory_order_release);
+    }
+    bool consumeAutoCalibrationRequest() noexcept
+    {
+        return autoCalibrationRequested.exchange (false, std::memory_order_acq_rel);
+    }
+    void setChooseMicHandler (std::function<void (juce::Component&)> handler) override
+    {
+        chooseMicHandler = std::move (handler);
+    }
+    void chooseStandaloneMic (juce::Component& anchor)
+    {
+        if (chooseMicHandler) chooseMicHandler (anchor);
+    }
 
     enum class SoundChoice : int { natural, smallRoom, singing, custom };
     bool supportsStandalone() const noexcept;
@@ -487,6 +503,8 @@ private:
     std::function<void (juce::Component&)> signalCheckHandler;
     std::function<StandaloneMicStatus()> micStatusReader;
     std::function<void (juce::Component&)> micRecoveryHandler;
+    std::function<void (juce::Component&)> chooseMicHandler;
+    std::atomic<bool> autoCalibrationRequested { false };
     bool localMonitorEnabled = false;
     std::atomic<bool> privateSessionPreviewEnabled { false };
     turdpolish::SpeechGate gate;

@@ -699,7 +699,7 @@ private:
 class CalibrationModal : public juce::Component
 {
 public:
-    enum class Mode { hidden, prep, countdown, recording, takeManagement, analyzing };
+    enum class Mode { hidden, prep, countdown, recording, takeManagement, analyzing, complete };
 
     explicit CalibrationModal (TurdPolishAudioProcessor& proc);
 
@@ -708,6 +708,8 @@ public:
     std::function<void()> onStop;
     std::function<void()> onCancel;
     std::function<void (int)> onTakeAction;
+    std::function<void (juce::Component&)> onChangeMic;
+    std::function<void()> onDone;
 
     void setState (Mode mode,
                    turdpolish::CalibrationTake take,
@@ -717,6 +719,8 @@ public:
                    const juce::String& errorText,
                    bool canSkip,
                    bool isRecalibrate);
+    void setMicrophoneInfo (const juce::String& micName, bool allowChange);
+    void setCompletionInfo (const juce::String& subtitle, double remainingSeconds, double totalSeconds = 10.0);
 
     Mode getMode() const noexcept { return mode; }
     turdpolish::CalibrationTake getTake() const noexcept { return take; }
@@ -735,9 +739,15 @@ private:
     bool skipAllowed = true;
     bool recalibrate = false;
     double animStartMs = 0.0;
+    juce::String activeMicName;
+    bool canChangeMic = false;
+    juce::String completionSubtitle;
+    double completeRemainingSec = 10.0;
+    double completeTotalSec = 10.0;
 
     ConsoleButton readyButton, skipButton, stopButton, cancelButton, closeButton;
     ConsoleButton retakeNoiseButton, retakeSpeechButton, captureLoudButton, skipLoudButton;
+    ConsoleButton changeMicButton, doneButton;
     juce::Rectangle<int> cardBounds;
 };
 
@@ -755,7 +765,7 @@ public:
     void selectModule (int index);
 
 private:
-    enum class CalPhase { idle, prep, countdown, recording, loudChoice, analyzing };
+    enum class CalPhase { idle, prep, countdown, recording, loudChoice, analyzing, complete };
 
     void timerCallback() override;
     void startStopCalibration();
@@ -788,6 +798,7 @@ private:
         processor.setGuidedCalibrationUiBusy (phase != CalPhase::idle);
     }
     void finishGuidedAnalysis();
+    void dismissCalibrationComplete();
     void failCalibrationTake (const juce::String& message, bool toLoudChoice);
     void showGuidedRecording();
     void updateCalibrationModal();
@@ -872,6 +883,8 @@ private:
     int calWaitTicks = 0;
     double calCountdownEndMs = 0.0;
     int calLastCountdownSec = 0;
+    double calCompleteEndMs = 0.0;
+    juce::String calCompleteSubtitle;
     bool calIsRecalibrate = false;
     juce::String calModalError;
     double resetFlashUntilMs = 0.0;

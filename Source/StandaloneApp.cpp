@@ -758,6 +758,8 @@ public:
     {
         if (arguments.contains ("--quit")) { quit(); return; }
         smokeTest = arguments.contains ("--smoke-test");
+        const bool hadVirtualSetupFlag = virtualSetupFlag().existsAsFile();
+        const bool hadCalibrationFlag = calibrationFlag().existsAsFile();
         if (! smokeTest)
             turdpolish::windows_audio::restorePlaybackDefaults (
                 juce::File::getSpecialLocation (juce::File::currentExecutableFile)
@@ -840,10 +842,26 @@ public:
         {
             window->getDeviceManager().addChangeListener (this);
             syncMicProfile();
+            refreshAvailableMicrophones();
         }
-        if (maintainVirtualRoute) startTimer (3000);
+        if (! smokeTest)
+        {
+            const auto* turdPolishProc = window != nullptr
+                ? dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor())
+                : nullptr;
+            const bool hasSavedCal = turdPolishProc != nullptr && turdPolishProc->hasSavedCalibration();
+            const bool dismissed = settings != nullptr && settings->getBoolValue ("autoCalibrationDismissed", false);
+            const bool rawBackground = arguments.contains ("--background");
+            const bool overrideBackground = turdpolish::standalone::shouldOverrideBackgroundForFirstSetup (
+                smokeTest, rawBackground, hadVirtualSetupFlag || hadCalibrationFlag, hasSavedCal, dismissed);
+            effectiveBackgroundLaunch = rawBackground && ! overrideBackground;
+            if (! effectiveBackgroundLaunch)
+                autoCalibrationArmed = hadCalibrationFlag || (! hasSavedCal && ! dismissed);
+        }
 
-        if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
+        if ((! effectiveBackgroundLaunch || ! tray->isAvailable()) && ! smokeTest) showWindow();
+        checkAutoCalibrationReadiness();
+        if ((maintainVirtualRoute || autoCalibrationArmed) && ! smokeTest) startTimer (3000);
         if (smokeTest)
             juce::Timer::callAfterDelay (1500, []
             {
@@ -882,6 +900,7 @@ public:
             processor->setShortcutMenuHandler ({});
             processor->setSignalCheckHandler ({});
             processor->setMicStatusHandlers ({}, {});
+            processor->setChooseMicHandler ({});
         }
         if (localMonitor != nullptr)
             localMonitor->close();
@@ -916,6 +935,7 @@ private:
         processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });
         processor->setMicStatusHandlers ([this] { return readMicStatus(); },
                                          [this] (juce::Component& anchor) { recoverMic (anchor); });
+        processor->setChooseMicHandler ([this] (juce::Component& anchor) { showMicrophoneSwitchMenu (anchor); });
         processor->setLocalMonitorHandler ([this] (bool enabled)
         {
             juce::String error;
@@ -993,17 +1013,18 @@ private:
 
     StandaloneMicStatus readMicStatus() const
     {
+        const int micCount = cachedMicrophoneDevices.size();
         switch (micSetup)
         {
-            case MicSetup::missingCable: return { "The virtual microphone is missing.", "Get virtual microphone" };
-            case MicSetup::noMic:        return { "Connect your microphone and try again.", "Reconnect microphone" };
-            case MicSetup::chooseMic:    return { "Which microphone do you want to use?", "Choose microphone" };
-            case MicSetup::retry:        return { "TurdPolish couldn't connect to your audio devices.", "Reconnect microphone" };
+            case MicSetup::missingCable: return { "The virtual microphone is missing.", "Get virtual microphone", false, {}, {}, micCount };
+            case MicSetup::noMic:        return { "Connect your microphone and try again.", "Reconnect microphone", false, {}, {}, micCount };
+            case MicSetup::chooseMic:    return { "Which microphone do you want to use?", "Choose microphone", false, {}, {}, micCount };
+            case MicSetup::retry:        return { "TurdPolish couldn't connect to your audio devices.", "Reconnect microphone", false, {}, {}, micCount };
             case MicSetup::ready:        break;
         }
 
         if (! hasWorkingAudio())
-            return { "The microphone or output is disconnected.", "Reconnect microphone" };
+            return { "The microphone or output is disconnected.", "Reconnect microphone", false, {}, {}, micCount };
 
         juce::String hint;
         if (hasWorkingCableRoute())
@@ -1018,7 +1039,7 @@ private:
                     }
         }
         const auto setup = window->getDeviceManager().getAudioDeviceSetup();
-        StandaloneMicStatus status { hint, {}, isAudioInputMuted(), setup.inputDeviceName, setup.outputDeviceName };
+        StandaloneMicStatus status { hint, {}, isAudioInputMuted(), setup.inputDeviceName, setup.outputDeviceName, micCount };
         if (auto* device = window->getDeviceManager().getCurrentAudioDevice())
         {
             if (status.inputDevice.isEmpty() && device->getActiveInputChannels().countNumberOfSetBits() > 0)
@@ -1131,6 +1152,142 @@ private:
     {
         return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
             .getSiblingFile ("configure-virtual-mic.flag");
+    }
+
+    static juce::File calibrationFlag ()
+    {
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+            .getSiblingFile ("run-calibration.flag");
+    }
+
+    void refreshAvailableMicrophones()
+    {
+        cachedMicrophoneDevices.clear();
+        if (window == nullptr) return;
+        auto& manager = window->getDeviceManager();
+        if (auto* type = manager.getCurrentDeviceTypeObject())
+        {
+            type->scanForDevices();
+            for (const auto& input : type->getDeviceNames (true))
+                if (turdpolish::routing::isMicrophoneCandidate (input))
+                    cachedMicrophoneDevices.addIfNotAlreadyThere (input);
+        }
+    }
+
+    void showMicrophoneSwitchMenu (juce::Component& anchor)
+    {
+        refreshAvailableMicrophones();
+        if (cachedMicrophoneDevices.isEmpty())
+        {
+            recoverMic (anchor);
+            return;
+        }
+        const auto choices = cachedMicrophoneDevices;
+        const auto currentInput = window != nullptr
+            ? window->getDeviceManager().getAudioDeviceSetup().inputDeviceName
+            : juce::String();
+        juce::PopupMenu menu;
+        for (int i = 0; i < choices.size(); ++i)
+            menu.addItem (i + 1, choices[i], true, choices[i] == currentInput);
+        juce::Component::SafePointer<TurdPolishWindow> safe (window.get());
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor),
+            [this, safe, choices] (int choice)
+            {
+                if (safe == nullptr || ! juce::isPositiveAndBelow (choice - 1, choices.size()))
+                    return;
+                const auto selected = choices[choice - 1];
+                if (maintainVirtualRoute || hasWorkingCableRoute())
+                {
+                    routeToCable (selected);
+                }
+                else
+                {
+                    auto& manager = window->getDeviceManager();
+                    auto setup = manager.getAudioDeviceSetup();
+                    setup.inputDeviceName = selected;
+                    setup.useDefaultInputChannels = true;
+                    manager.setAudioDeviceSetup (setup, true);
+                    window->pluginHolder->saveAudioDeviceState();
+                    appProperties.saveIfNeeded();
+                }
+                refreshAvailableMicrophones();
+                checkAutoCalibrationReadiness();
+            });
+    }
+
+    void promptMicrophoneForAutoCalibration()
+    {
+        autoMicPromptShown = true;
+        const auto choices = microphoneChoices;
+        auto* dialog = new juce::AlertWindow (
+            "Choose your microphone",
+            "Select which microphone TurdPolish should calibrate and route to your apps:",
+            juce::MessageBoxIconType::NoIcon,
+            window.get());
+        dialog->addComboBox ("mic", choices, "Microphone");
+        if (auto* combo = dialog->getComboBoxComponent ("mic"))
+            combo->setSelectedItemIndex (0, juce::dontSendNotification);
+        dialog->addButton ("Continue", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        dialog->addButton ("Skip", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<TurdPolishWindow> safeWindow (window.get());
+        juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
+        dialog->enterModalState (true, juce::ModalCallbackFunction::create (
+            [this, safeWindow, safeDialog, choices] (int result)
+            {
+                if (safeWindow == nullptr) return;
+                if (result == 1 && safeDialog != nullptr)
+                {
+                    if (auto* combo = safeDialog->getComboBoxComponent ("mic"))
+                    {
+                        const int idx = combo->getSelectedItemIndex();
+                        if (juce::isPositiveAndBelow (idx, choices.size()))
+                        {
+                            routeToCable (choices[idx]);
+                            refreshAvailableMicrophones();
+                            checkAutoCalibrationReadiness();
+                            return;
+                        }
+                    }
+                }
+                autoCalibrationArmed = false;
+                calibrationFlag().deleteFile();
+                if (auto* settings = appProperties.getUserSettings())
+                {
+                    settings->setValue ("autoCalibrationDismissed", true);
+                    appProperties.saveIfNeeded();
+                }
+            }), true);
+    }
+
+    void checkAutoCalibrationReadiness()
+    {
+        if (! autoCalibrationArmed || smokeTest || window == nullptr || processor == nullptr)
+            return;
+        if (micSetup == MicSetup::missingCable)
+        {
+            autoCalibrationArmed = false;
+            return;
+        }
+        if (micSetup == MicSetup::chooseMic && microphoneChoices.size() > 1
+            && window->isVisible() && ! autoMicPromptShown)
+        {
+            promptMicrophoneForAutoCalibration();
+            return;
+        }
+        if (turdpolish::standalone::shouldAutoStartCalibration (
+                smokeTest, effectiveBackgroundLaunch, window->isVisible(),
+                autoCalibrationArmed, micSetup == MicSetup::ready,
+                hasWorkingAudio(), isAudioInputMuted()))
+        {
+            autoCalibrationArmed = false;
+            calibrationFlag().deleteFile();
+            if (auto* settings = appProperties.getUserSettings())
+            {
+                settings->setValue ("autoCalibrationDismissed", true);
+                appProperties.saveIfNeeded();
+            }
+            processor->requestAutoCalibration();
+        }
     }
 
     juce::AudioProcessorParameterWithID* findLiveMicParameter ()
@@ -1281,6 +1438,8 @@ private:
         }
         window->pluginHolder->saveAudioDeviceState();
         appProperties.saveIfNeeded();
+        refreshAvailableMicrophones();
+        checkAutoCalibrationReadiness();
     }
 
     bool autoProfilesEnabled()
@@ -1357,8 +1516,10 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
+        refreshAvailableMicrophones();
         syncMicProfile();
-        if (! maintainVirtualRoute || window == nullptr || micSetup == MicSetup::chooseMic)
+        checkAutoCalibrationReadiness();
+        if ((! maintainVirtualRoute && ! autoCalibrationArmed) || window == nullptr || micSetup == MicSetup::chooseMic)
             return;
 
         // A later device change can invalidate a route after the startup repair timer
@@ -1370,12 +1531,14 @@ private:
 
     void timerCallback() override
     {
-        if (! maintainVirtualRoute || window == nullptr) { stopTimer(); return; }
+        if (autoCalibrationArmed) checkAutoCalibrationReadiness();
+        if ((! maintainVirtualRoute && ! autoCalibrationArmed) || window == nullptr) { stopTimer(); return; }
+        if (! maintainVirtualRoute) return;
         const auto now = juce::Time::getMillisecondCounterHiRes();
         if (! hasPreferredCableRoute())
         {
             defaultRepairUntil = 0.0;
-            if (micSetup == MicSetup::chooseMic) { stopTimer(); return; }
+            if (micSetup == MicSetup::chooseMic) { if (! autoCalibrationArmed) stopTimer(); return; }
             if (now >= nextRouteAttempt)
             {
                 attemptAutomaticRoute();
@@ -1387,7 +1550,7 @@ private:
         auto* settings = appProperties.getUserSettings();
         if (settings == nullptr || ! settings->getBoolValue ("restoreWindowsDefaultMic", true))
         {
-            stopTimer();
+            if (! autoCalibrationArmed) stopTimer();
             return;
         }
         // Windows can change its default again while the audio service finishes
@@ -1395,7 +1558,7 @@ private:
         if (defaultRepairUntil == 0.0) defaultRepairUntil = now + 60000.0;
         if (now >= defaultRepairUntil)
         {
-            stopTimer();
+            if (! autoCalibrationArmed) stopTimer();
             if (lastDefaultResult != turdpolish::windows_audio::DefaultMicResult::alreadyDefault
                 && lastDefaultResult != turdpolish::windows_audio::DefaultMicResult::restored && tray != nullptr)
                 tray->showInfoBubble ("TurdPolish", "Windows couldn't select the virtual mic. Choose CABLE Output in Sound settings.");
@@ -1479,6 +1642,8 @@ private:
                 window->pluginHolder->saveAudioDeviceState();
                 appProperties.saveIfNeeded();
                 defaultRepairUntil = 0.0;
+                refreshAvailableMicrophones();
+                checkAutoCalibrationReadiness();
                 if (! smokeTest) startTimer (3000);
                 return true;
             }
@@ -1563,12 +1728,16 @@ private:
 
     juce::ApplicationProperties appProperties;
     bool smokeTest = false;
+    bool effectiveBackgroundLaunch = false;
+    bool autoCalibrationArmed = false;
+    bool autoMicPromptShown = false;
     bool maintainVirtualRoute = false, recoveryMuteSaved = false, muteBeforeRecovery = false;
     double defaultRepairUntil = 0.0, nextRouteAttempt = 0.0;
     turdpolish::windows_audio::DefaultMicResult lastDefaultResult = turdpolish::windows_audio::DefaultMicResult::unavailable;
     MicSetup micSetup = MicSetup::ready;
     juce::String preferredMic, activeProfileMic;
     juce::StringArray microphoneChoices;
+    juce::StringArray cachedMicrophoneDevices;
     StandaloneMonitorControl* processor = nullptr;
     std::unique_ptr<CableLocalMonitor> localMonitor;
     std::unique_ptr<TurdPolishWindow> window;

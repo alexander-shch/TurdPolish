@@ -3320,6 +3320,159 @@ static int testStandalonePrivateSessionPreview()
     return ok ? 0 : 1;
 }
 
+static int testAutoCalibrationPreferences()
+{
+    int fails = 0;
+    const auto check = [&] (bool ok, const char* label)
+    {
+        if (! ok)
+        {
+            std::printf ("FAIL: auto-calibration preference check: %s\n", label);
+            ++fails;
+        }
+    };
+
+    using turdpolish::standalone::shouldOverrideBackgroundForFirstSetup;
+    using turdpolish::standalone::shouldAutoStartCalibration;
+
+    check (shouldOverrideBackgroundForFirstSetup (false, true, true, false, false),
+           "post-reboot background launch overridden on first uncalibrated run");
+    check (! shouldOverrideBackgroundForFirstSetup (true, true, true, false, false),
+           "smoke test never overrides background launch");
+    check (! shouldOverrideBackgroundForFirstSetup (false, false, true, false, false),
+           "interactive launch does not need background override");
+    check (! shouldOverrideBackgroundForFirstSetup (false, true, false, false, false),
+           "normal background launch stays hidden without post-install flag");
+    check (! shouldOverrideBackgroundForFirstSetup (false, true, true, true, false),
+           "saved calibration suppresses background override");
+    check (! shouldOverrideBackgroundForFirstSetup (false, true, true, false, true),
+           "dismissed auto-calibration suppresses background override");
+
+    check (shouldAutoStartCalibration (false, false, true, true, true, true, false),
+           "all readiness checks allow auto-calibration");
+    check (! shouldAutoStartCalibration (true, false, true, true, true, true, false),
+           "smoke test blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, true, true, true, true, true, false),
+           "effective background blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, false, false, true, true, true, false),
+           "hidden window blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, false, true, false, true, true, false),
+           "unarmed state blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, false, true, true, false, true, false),
+           "unready mic setup blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, false, true, true, true, false, false),
+           "disconnected audio blocks auto-calibration");
+    check (! shouldAutoStartCalibration (false, false, true, true, true, true, true),
+           "muted input blocks auto-calibration");
+
+    std::printf ("AUTO-CAL prefs: %s\n", fails == 0 ? "PASS" : "FAIL");
+    return fails;
+}
+
+static int testAutoCalibrationAndCelebrationUi()
+{
+    int fails = 0;
+    const auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    const auto findModal = [] (auto&& self, juce::Component& parent) -> CalibrationModal*
+    {
+        if (auto* m = dynamic_cast<CalibrationModal*> (&parent)) return m;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i))) return found;
+        return nullptr;
+    };
+
+    // One-shot auto-calibration request + Step 1 active mic bar / Change mic button.
+    {
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        auto proc = std::make_unique<TurdPolishAudioProcessor>();
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+
+        bool chooseMicClicked = false;
+        proc->setMicStatusHandlers ([]
+        {
+            return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output",
+                                         {}, false, "Shure MV7",
+                                         "CABLE Input (VB-Audio Virtual Cable)", 2 };
+        }, {});
+        proc->setChooseMicHandler ([&] (juce::Component&) { chooseMicClicked = true; });
+
+        const bool initiallyFalse = ! proc->consumeAutoCalibrationRequest();
+        proc->requestAutoCalibration();
+
+        std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+            dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+        bool openedStep1 = false, changeMicVisible = false, consumedOnce = false;
+        if (editor != nullptr)
+        {
+            editor->setSize (800, 640);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (120);
+            consumedOnce = ! proc->consumeAutoCalibrationRequest();
+            auto* modal = findModal (findModal, *editor);
+            openedStep1 = modal != nullptr
+                && modal->isVisible()
+                && modal->getMode() == CalibrationModal::Mode::prep
+                && modal->getTake() == CalibrationTake::noise;
+            auto* changeMicBtn = modal != nullptr
+                ? dynamic_cast<juce::Button*> (findById (findById, *modal, "calibration-change-mic"))
+                : nullptr;
+            changeMicVisible = changeMicBtn != nullptr && changeMicBtn->isVisible() && changeMicBtn->isEnabled();
+            if (changeMicVisible)
+            {
+                changeMicBtn->triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            }
+            // Snapshot Step 1 with mic bar to verify clean rendering at minimum window size.
+            if (modal != nullptr)
+                (void) modal->createComponentSnapshot (modal->getLocalBounds(), true);
+        }
+        const bool ok = initiallyFalse && consumedOnce && openedStep1 && changeMicVisible && chooseMicClicked;
+        std::printf ("AUTO-CAL Step 1 UI: initial=%d consumed=%d step1=%d changeMic=%d clicked=%d\n",
+                     initiallyFalse ? 1 : 0, consumedOnce ? 1 : 0, openedStep1 ? 1 : 0,
+                     changeMicVisible ? 1 : 0, chooseMicClicked ? 1 : 0);
+        if (! ok) ++fails;
+        editor.reset();
+    }
+
+    // Celebration mode rendering across all 3 animation stages + Done button dismissal.
+    {
+        auto proc = std::make_unique<TurdPolishAudioProcessor>();
+        CalibrationModal modal (*proc);
+        bool doneClicked = false;
+        modal.onDone = [&] { doneClicked = true; };
+        modal.setBounds (0, 0, 800, 640);
+        modal.setCompletionInfo ("Calibration saved. SNR 24.5 dB.", 9.5, 10.0);
+        modal.setState (CalibrationModal::Mode::complete, CalibrationTake::speech,
+                        0, 0.0f, 15, {}, true, false);
+        const auto snap1 = modal.createComponentSnapshot (modal.getLocalBounds(), true);
+        modal.setCompletionInfo ("Calibration saved. SNR 24.5 dB.", 8.2, 10.0);
+        const auto snap2 = modal.createComponentSnapshot (modal.getLocalBounds(), true);
+        modal.setCompletionInfo ("Calibration saved. SNR 24.5 dB.", 6.0, 10.0);
+        const auto snap3 = modal.createComponentSnapshot (modal.getLocalBounds(), true);
+
+        auto* doneBtn = dynamic_cast<juce::Button*> (findById (findById, modal, "calibration-done"));
+        const bool doneVisible = doneBtn != nullptr && doneBtn->isVisible() && doneBtn->isEnabled();
+        if (doneVisible)
+        {
+            doneBtn->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        }
+        const bool ok = doneVisible && doneClicked
+            && snap1.isValid() && snap2.isValid() && snap3.isValid();
+        std::printf ("CELEBRATION modal UI: doneVisible=%d doneClicked=%d snaps=%d%d%d\n",
+                     doneVisible ? 1 : 0, doneClicked ? 1 : 0,
+                     snap1.isValid() ? 1 : 0, snap2.isValid() ? 1 : 0, snap3.isValid() ? 1 : 0);
+        if (! ok) ++fails;
+    }
+
+    return fails;
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);
@@ -4751,6 +4904,10 @@ int main (int argc, char** argv)
             const bool analyzed = uiProc->hasSession()
                                   && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
                                   && findButton ("Calibrate") != nullptr;
+            // Guided calibration now ends on the celebration card ("Your radio voice is ready.");
+            // dismiss it via Done before testing the header Recalibrate button.
+            const bool doneClicked = click ("Done");
+            pump (40);
             // Recalibrate from the stored takes only (no capture), through the header button.
             auto* recalBtn = findButton ("Recalibrate");
             const bool recalEnabled = recalBtn != nullptr && recalBtn->isEnabled();
@@ -4766,10 +4923,10 @@ int main (int argc, char** argv)
             const bool recalDone = uiProc->hasSession()
                                    && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
                                    && findButton ("Calibrate") != nullptr;
-            std::printf ("UI guided walk: clicks=%d analyzed=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
-                         okUi ? 1 : 0, analyzed ? 1 : 0, recalEnabled ? 1 : 0, recalClicked ? 1 : 0,
-                         recalDone ? 1 : 0);
-            if (! okUi || ! analyzed || ! recalEnabled || ! recalClicked || ! recalDone)
+            std::printf ("UI guided walk: clicks=%d analyzed=%d doneClicked=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
+                         okUi ? 1 : 0, analyzed ? 1 : 0, doneClicked ? 1 : 0,
+                         recalEnabled ? 1 : 0, recalClicked ? 1 : 0, recalDone ? 1 : 0);
+            if (! okUi || ! analyzed || ! doneClicked || ! recalEnabled || ! recalClicked || ! recalDone)
             {
                 std::printf ("FAIL: guided calibration UI walk\n");
                 ++fails;
@@ -5315,6 +5472,9 @@ int main (int argc, char** argv)
         }
         presetProcessor.releaseResources();
     }
+
+    fails += testAutoCalibrationPreferences();
+    fails += testAutoCalibrationAndCelebrationUi();
 
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "PROCESSOR TESTS PASSED" : "PROCESSOR TESTS FAILED", fails);
     return fails;

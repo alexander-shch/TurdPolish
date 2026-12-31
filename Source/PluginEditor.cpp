@@ -5322,10 +5322,34 @@ CalibrationModal::CalibrationModal (TurdPolishAudioProcessor& p)
     cancelButton.fontSize = 12.0f;
 
     setupBtn (closeButton, juce::String::fromUTF8 ("\xC3\x97"), juce::Colour (0), kTextDim, juce::Colour (0),
-              [this] { if (onCancel) onCancel(); });
+              [this]
+              {
+                  if (mode == Mode::complete)
+                  {
+                      if (onDone) onDone();
+                      else if (onCancel) onCancel();
+                  }
+                  else if (onCancel) onCancel();
+              });
     closeButton.setComponentID ("calibration-close");
     closeButton.setTitle ("Close calibration");
     closeButton.glyph = ConsoleButton::Glyph::close;
+
+    setupBtn (changeMicButton, "Change mic", kControl, kTextSoft, kCardBorder,
+              [this] { if (onChangeMic) onChangeMic (changeMicButton); });
+    changeMicButton.setComponentID ("calibration-change-mic");
+    changeMicButton.setTitle ("Change microphone");
+    changeMicButton.setTooltip ("Choose a different microphone to calibrate.");
+    changeMicButton.fontSize = 10.5f;
+    changeMicButton.radius = 5.0f;
+
+    setupBtn (doneButton, "Done", kAccent, kDark, juce::Colour (0),
+              [this] { if (onDone) onDone(); });
+    doneButton.setComponentID ("calibration-done");
+    doneButton.setTitle ("Finish calibration");
+    doneButton.fontSize = 13.0f;
+    doneButton.bold = true;
+    doneButton.radius = 6.0f;
 
     auto setupTakeButton = [&] (ConsoleButton& button, const juce::String& text, int action, bool primary)
     {
@@ -5342,6 +5366,29 @@ CalibrationModal::CalibrationModal (TurdPolishAudioProcessor& p)
 
     setVisible (false);
     setInterceptsMouseClicks (true, true);
+}
+
+void CalibrationModal::setMicrophoneInfo (const juce::String& micName, bool allowChange)
+{
+    const bool prevBar = (mode == Mode::prep && take == CalibrationTake::noise && activeMicName.isNotEmpty());
+    if (activeMicName == micName && canChangeMic == allowChange)
+        return;
+    activeMicName = micName;
+    canChangeMic = allowChange;
+    const bool showBar = (mode == Mode::prep && take == CalibrationTake::noise && activeMicName.isNotEmpty());
+    changeMicButton.setVisible (showBar && canChangeMic);
+    if (prevBar != showBar)
+        resized();
+    repaint();
+}
+
+void CalibrationModal::setCompletionInfo (const juce::String& subtitle, double remainingSeconds, double totalSeconds)
+{
+    completionSubtitle = subtitle;
+    completeRemainingSec = std::max (0.0, remainingSeconds);
+    completeTotalSec = std::max (0.1, totalSeconds);
+    if (mode == Mode::complete)
+        repaint();
 }
 
 void CalibrationModal::setState (Mode newMode,
@@ -5372,7 +5419,7 @@ void CalibrationModal::setState (Mode newMode,
     }
     if (wasHidden)
         setVisible (true);
-    if (modeChanged && mode == Mode::analyzing)
+    if (modeChanged && (mode == Mode::analyzing || mode == Mode::complete))
         animStartMs = juce::Time::getMillisecondCounterHiRes();
 
     readyButton.setVisible (mode == Mode::prep);
@@ -5421,7 +5468,10 @@ void CalibrationModal::setState (Mode newMode,
         cancelButton.bold = false;
         cancelButton.fontSize = 12.0f;
     }
+    const bool showMicBar = (mode == Mode::prep && take == CalibrationTake::noise && activeMicName.isNotEmpty());
     skipButton.setVisible (mode == Mode::prep || mode == Mode::countdown || mode == Mode::recording);
+    changeMicButton.setVisible (showMicBar && canChangeMic);
+    doneButton.setVisible (mode == Mode::complete);
     closeButton.setVisible (mode != Mode::hidden && mode != Mode::analyzing);
     for (auto* button : { &retakeNoiseButton, &retakeSpeechButton, &captureLoudButton, &skipLoudButton })
     {
@@ -5442,17 +5492,27 @@ void CalibrationModal::setState (Mode newMode,
 
 void CalibrationModal::resized()
 {
+    const bool showMicBar = (mode == Mode::prep && take == CalibrationTake::noise && activeMicName.isNotEmpty());
     const int maxW = std::max (420, getWidth() - 48);
     const int cardW = std::min (740, maxW);
     const int maxH = std::max (360, getHeight() - 32);
     const int targetH = mode == Mode::analyzing ? 410
-        : (mode == Mode::takeManagement ? 446 : (mode == Mode::recording ? 584 : 536));
+        : (mode == Mode::complete ? 430
+        : (mode == Mode::takeManagement ? 446
+        : (mode == Mode::recording ? 584 : (showMicBar ? 570 : 536))));
     const int cardH = std::min (targetH, maxH);
     cardBounds = juce::Rectangle<int> ((getWidth() - cardW) / 2,
                                        (getHeight() - cardH) / 2 + 11,
                                        cardW, cardH);
 
     closeButton.setBounds (cardBounds.getRight() - 44, cardBounds.getY() + 14, 30, 30);
+    if (mode == Mode::complete)
+    {
+        doneButton.setBounds (cardBounds.getCentreX() - 78, cardBounds.getBottom() - 80, 156, 36);
+        return;
+    }
+    if (showMicBar)
+        changeMicButton.setBounds (cardBounds.getRight() - 24 - 102, cardBounds.getY() + 149, 96, 22);
 
     const int footerH = 28;
     const int primaryBtnH = 36;
@@ -5526,6 +5586,205 @@ void CalibrationModal::paint (juce::Graphics& g)
     const int x = cardBounds.getX() + padX;
     const int w = cardBounds.getWidth() - padX * 2;
     int y = cardBounds.getY() + 20;
+
+    if (mode == Mode::complete)
+    {
+        const double elapsed = std::max (0.0, (juce::Time::getMillisecondCounterHiRes() - animStartMs) * 0.001);
+        const auto easeOutCubic = [] (float t)
+        {
+            const float c = juce::jlimit (0.0f, 1.0f, t);
+            const float inv = 1.0f - c;
+            return 1.0f - inv * inv * inv;
+        };
+        const auto easeOutBack = [] (float t)
+        {
+            const float c = juce::jlimit (0.0f, 1.0f, t);
+            constexpr float c1 = 1.70158f;
+            constexpr float c3 = c1 + 1.0f;
+            const float m = c - 1.0f;
+            return 1.0f + c3 * m * m * m + c1 * m * m;
+        };
+        const float cx = card.getCentreX();
+        const float cy = (float) cardBounds.getY() + 102.0f;
+        const float remainFrac = juce::jlimit (0.0f, 1.0f,
+            (float) (completeRemainingSec / std::max (0.1, completeTotalSec)));
+
+        // Smooth stage envelope colors: amber (mic) -> emerald (check) -> warm amber/emerald (wink face).
+        const float checkBlend = easeOutCubic ((float) ((elapsed - 1.05) / 0.35));
+        const float faceBlend  = easeOutCubic ((float) ((elapsed - 2.45) / 0.35));
+        const juce::Colour stageColour = kAccent.interpolatedWith (kStatusOk, checkBlend)
+                                                .interpolatedWith (kAccentLight, faceBlend * 0.35f);
+
+        const float pulse = 0.5f + 0.5f * (float) std::sin (elapsed * 3.0);
+        g.setColour (stageColour.withAlpha (0.08f + 0.07f * pulse));
+        g.fillEllipse (cx - 56.0f - pulse * 7.0f, cy - 56.0f - pulse * 7.0f,
+                       112.0f + pulse * 14.0f, 112.0f + pulse * 14.0f);
+        g.setColour (kInset);
+        g.fillEllipse (cx - 44.0f, cy - 44.0f, 88.0f, 88.0f);
+        g.setColour (stageColour.withAlpha (0.28f));
+        g.drawEllipse (cx - 44.0f, cy - 44.0f, 88.0f, 88.0f, 2.5f);
+
+        // Perimeter countdown arc around the badge.
+        if (remainFrac > 0.001f)
+        {
+            juce::Path arc;
+            arc.addCentredArc (cx, cy, 44.0f, 44.0f, 0.0f,
+                               0.0f, remainFrac * juce::MathConstants<float>::twoPi, true);
+            g.setColour (stageColour);
+            g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Stage 1 (0.0s - 1.25s): Studio microphone with soft sound waves.
+        if (elapsed < 1.32)
+        {
+            const float enter = easeOutBack ((float) (elapsed / 0.38));
+            const float exitT = juce::jlimit (0.0f, 1.0f, (float) ((elapsed - 0.96) / 0.30));
+            const float scale = std::max (0.01f, enter * (1.0f - 0.78f * exitT));
+            const float alpha = juce::jlimit (0.0f, 1.0f, (float) (elapsed / 0.16)) * (1.0f - exitT);
+
+            juce::Graphics::ScopedSaveState ss (g);
+            g.addTransform (juce::AffineTransform::scale (scale, scale, cx, cy));
+            g.setColour (kAccent.withAlpha (alpha));
+            g.fillRoundedRectangle (cx - 7.5f, cy - 19.0f, 15.0f, 23.0f, 7.5f);
+
+            juce::Path cradle;
+            cradle.addCentredArc (cx, cy - 2.0f, 13.5f, 13.0f, 0.0f,
+                                  juce::MathConstants<float>::pi * 0.5f,
+                                  juce::MathConstants<float>::pi * 1.5f, true);
+            g.strokePath (cradle, juce::PathStrokeType (2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawLine (cx, cy + 11.0f, cx, cy + 20.5f, 2.8f);
+            g.drawLine (cx - 9.0f, cy + 20.5f, cx + 9.0f, cy + 20.5f, 2.8f);
+
+            const float waveAlpha = alpha * (0.35f + 0.35f * (float) std::sin (elapsed * 9.0));
+            g.setColour (kAccentLight.withAlpha (waveAlpha));
+            juce::Path lw, rw;
+            lw.addCentredArc (cx - 11.0f, cy - 6.0f, 10.0f, 11.0f, 0.0f, -juce::MathConstants<float>::pi * 0.75f,
+                              -juce::MathConstants<float>::pi * 0.25f, true);
+            rw.addCentredArc (cx + 11.0f, cy - 6.0f, 10.0f, 11.0f, 0.0f, juce::MathConstants<float>::pi * 0.25f,
+                              juce::MathConstants<float>::pi * 0.75f, true);
+            g.strokePath (lw, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (rw, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Stage 2 (1.12s - 2.72s): Crisp stroke-drawn checkmark.
+        if (elapsed >= 1.12 && elapsed < 2.75)
+        {
+            const float drawProg = easeOutCubic ((float) ((elapsed - 1.12) / 0.44));
+            const float popScale = 0.86f + 0.14f * easeOutBack ((float) ((elapsed - 1.12) / 0.42));
+            const float exitT = juce::jlimit (0.0f, 1.0f, (float) ((elapsed - 2.38) / 0.32));
+            const float scale = std::max (0.01f, popScale * (1.0f - 0.72f * exitT));
+            const float alpha = 1.0f - exitT;
+
+            juce::Graphics::ScopedSaveState ss (g);
+            g.addTransform (juce::AffineTransform::scale (scale, scale, cx, cy));
+            juce::Path fullCheck;
+            fullCheck.startNewSubPath (cx - 18.0f, cy + 1.0f);
+            fullCheck.lineTo (cx - 4.5f, cy + 14.5f);
+            fullCheck.lineTo (cx + 19.5f, cy - 12.5f);
+
+            juce::Path partialCheck;
+            const float seg1 = std::hypot (13.5f, 13.5f);
+            const float seg2 = std::hypot (24.0f, 27.0f);
+            const float totalLen = seg1 + seg2;
+            const float curLen = drawProg * totalLen;
+            partialCheck.startNewSubPath (cx - 18.0f, cy + 1.0f);
+            if (curLen <= seg1)
+            {
+                const float f = curLen / seg1;
+                partialCheck.lineTo (cx - 18.0f + 13.5f * f, cy + 1.0f + 13.5f * f);
+            }
+            else
+            {
+                partialCheck.lineTo (cx - 4.5f, cy + 14.5f);
+                const float f = juce::jlimit (0.0f, 1.0f, (curLen - seg1) / seg2);
+                partialCheck.lineTo (cx - 4.5f + 24.0f * f, cy + 14.5f - 27.0f * f);
+            }
+            g.setColour (kStatusOk.withAlpha (alpha));
+            g.strokePath (partialCheck, juce::PathStrokeType (5.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Stage 3 (2.52s - end): Friendly winking face with warm smile.
+        if (elapsed >= 2.52)
+        {
+            const float enter = easeOutBack ((float) ((elapsed - 2.52) / 0.42));
+            const float alpha = juce::jlimit (0.0f, 1.0f, (float) ((elapsed - 2.52) / 0.25));
+            const float bobY = (float) std::sin ((elapsed - 2.52) * 2.4) * 2.0f;
+            const float fcy = cy + bobY;
+            const float winkT = easeOutCubic ((float) ((elapsed - 3.12) / 0.26));
+
+            juce::Graphics::ScopedSaveState ss (g);
+            g.addTransform (juce::AffineTransform::scale (enter, enter, cx, fcy));
+
+            // Face outline.
+            g.setColour (kAccentLight.withAlpha (alpha));
+            g.drawEllipse (cx - 26.0f, fcy - 26.0f, 52.0f, 52.0f, 3.0f);
+
+            // Subtle warm cheek glow once the wink lands.
+            if (winkT > 0.05f)
+            {
+                g.setColour (kAccent.withAlpha (0.28f * alpha * winkT));
+                g.fillEllipse (cx - 21.0f, fcy + 2.0f, 9.0f, 5.5f);
+                g.fillEllipse (cx + 12.0f, fcy + 2.0f, 9.0f, 5.5f);
+            }
+
+            // Left eye (always open dot).
+            g.setColour (kAccentLight.withAlpha (alpha));
+            g.fillEllipse (cx - 14.0f, fcy - 10.5f, 7.0f, 7.0f);
+
+            // Right eye smoothly morphs from open dot into a cheerful curved wink arc.
+            if (winkT < 0.99f)
+            {
+                const float eyeH = std::max (1.2f, 7.0f * (1.0f - winkT));
+                g.setColour (kAccentLight.withAlpha (alpha * (1.0f - winkT)));
+                g.fillEllipse (cx + 7.0f, fcy - 7.0f - eyeH * 0.5f, 7.0f, eyeH);
+            }
+            if (winkT > 0.05f)
+            {
+                juce::Path wink;
+                wink.startNewSubPath (cx + 5.5f, fcy - 6.0f);
+                wink.quadraticTo (cx + 10.5f, fcy - 11.5f, cx + 15.5f, fcy - 6.0f);
+                g.setColour (kAccentLight.withAlpha (alpha * winkT));
+                g.strokePath (wink, juce::PathStrokeType (2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Smile arc.
+            juce::Path smile;
+            smile.startNewSubPath (cx - 13.0f, fcy + 5.5f);
+            smile.quadraticTo (cx, fcy + 19.0f, cx + 13.0f, fcy + 5.5f);
+            g.setColour (kAccentLight.withAlpha (alpha));
+            g.strokePath (smile, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        g.setFont (uiFont (28.0f, true));
+        g.setColour (kText);
+        g.drawFittedText ("Your radio voice is ready.", x, cardBounds.getY() + 174, w, 40,
+                          juce::Justification::centred, 2);
+
+        g.setFont (uiFont (12.5f, false));
+        g.setColour (kTextSoft);
+        g.drawFittedText (completionSubtitle.isNotEmpty()
+                              ? completionSubtitle
+                              : juce::String ("Calibration saved. Try Before/After to hear the difference."),
+                          x + 28, cardBounds.getY() + 220, w - 56, 54,
+                          juce::Justification::centredTop, 3);
+
+        const int secsLeft = std::max (1, (int) std::ceil (completeRemainingSec));
+        g.setFont (uiFont (10.5f, false));
+        g.setColour (kTextDim);
+        g.drawText ("Closing automatically in " + juce::String (secsLeft) + "s",
+                    x, cardBounds.getY() + 286, w, 20, juce::Justification::centred, false);
+
+        const auto bar = juce::Rectangle<float> ((float) x + 80.0f, (float) cardBounds.getBottom() - 26.0f,
+                                                 (float) w - 160.0f, 5.0f);
+        g.setColour (kTrack);
+        g.fillRoundedRectangle (bar, 2.5f);
+        if (remainFrac > 0.001f)
+        {
+            g.setColour (stageColour);
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * remainFrac), 2.5f);
+        }
+        return;
+    }
 
     if (mode == Mode::analyzing)
     {
@@ -5647,6 +5906,25 @@ void CalibrationModal::paint (juce::Graphics& g)
     g.setColour (kTextSoft);
     g.drawFittedText (instruction, x, y, w, 24, juce::Justification::centredLeft, 2);
     y += 28;
+
+    const bool showMicBar = (mode == Mode::prep && take == CalibrationTake::noise && activeMicName.isNotEmpty());
+    if (showMicBar)
+    {
+        const auto micBar = juce::Rectangle<float> ((float) x, (float) y, (float) w, 28.0f);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (micBar, 6.0f);
+        g.setColour (kAmberBorder.withAlpha (0.65f));
+        g.drawRoundedRectangle (micBar.reduced (0.5f), 6.0f, 1.0f);
+        g.setFont (capsFont (8.0f));
+        g.setColour (kAmber);
+        g.drawText ("MICROPHONE", x + 12, y, 78, 28, juce::Justification::centredLeft, false);
+        g.setFont (uiFont (11.5f, true));
+        g.setColour (kText);
+        const int nameRightPad = canChangeMic ? 114 : 12;
+        g.drawFittedText (activeMicName, x + 94, y, w - 94 - nameRightPad, 28,
+                          juce::Justification::centredLeft, 1, 0.9f);
+        y += 34;
+    }
 
     const auto fmtClock = [] (double sec)
     {
@@ -6365,6 +6643,13 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     calModal.onStop   = [this] { startStopCalibration(); };
     calModal.onCancel = [this] { cancelGuidedCalibration(); };
     calModal.onTakeAction = [this] (int action) { handleGuidedAction (action); };
+    calModal.onChangeMic = [this] (juce::Component& anchor)
+    {
+        processor.chooseStandaloneMic (anchor);
+        updateMicStatus();
+        updateCalibrationModal();
+    };
+    calModal.onDone = [this] { dismissCalibrationComplete(); };
     addChildComponent (calModal);
     calModal.setAlwaysOnTop (true);
 
@@ -7144,8 +7429,25 @@ void TurdPolishAudioProcessorEditor::updateCalibrationModal()
         case CalPhase::recording: mode = CalibrationModal::Mode::recording; break;
         case CalPhase::loudChoice: mode = CalibrationModal::Mode::takeManagement; break;
         case CalPhase::analyzing: mode = CalibrationModal::Mode::analyzing; break;
+        case CalPhase::complete:  mode = CalibrationModal::Mode::complete; break;
         case CalPhase::idle:
         default:                  mode = CalibrationModal::Mode::hidden; break;
+    }
+
+    if (processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        const auto micInfo = processor.getStandaloneMicStatus();
+        calModal.setMicrophoneInfo (micInfo.inputDevice.isNotEmpty() ? micInfo.inputDevice : juce::String ("Default microphone"),
+                                    micInfo.availableMicCount > 1 || micInfo.action.isNotEmpty());
+    }
+    else
+    {
+        calModal.setMicrophoneInfo ({}, false);
+    }
+    if (calPhase == CalPhase::complete)
+    {
+        const double remSec = std::max (0.0, (calCompleteEndMs - juce::Time::getMillisecondCounterHiRes()) * 0.001);
+        calModal.setCompletionInfo (calCompleteSubtitle, remSec, 10.0);
     }
 
     calModal.setState (mode, calTake, cdRemaining, progress, target, calModalError, canSkip, calIsRecalibrate);
@@ -7256,16 +7558,24 @@ juce::String mfui::calibrationCompletionFeedback (const turdpolish::CalibrationR
     return "Calibration saved. SNR " + juce::String (result.snrDb, 1) + " dB. Try Before/After.";
 }
 
+void TurdPolishAudioProcessorEditor::dismissCalibrationComplete()
+{
+    if (calPhase != CalPhase::complete)
+        return;
+    calCompleteEndMs = 0.0;
+    calCompleteSubtitle.clear();
+    setCalibrationPhase (CalPhase::idle);
+    updateCalibrationModal();
+}
+
 void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
 {
     const bool reapply = processor.hasRetainedReference();
-    setCalibrationPhase (CalPhase::idle);
     calIsRecalibrate = false;
     calWaitTicks = 0;
     calModalError.clear();
     setCalibrateIdle();
     analyzer.setGuided (GuidedPrompt {});
-    updateCalibrationModal();
     auto result = processor.collectCalibrationAnalysis();
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (result != nullptr && result->valid)
@@ -7276,9 +7586,21 @@ void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
         referenceStatus = reapply ? "Recalibrated. Reference Match was re-applied."
                                   : calibrationCompletionFeedback (*result);
         referenceStatusUntil = now + 10000.0;
+        calCompleteSubtitle = referenceStatus;
+        if (processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        {
+            const auto micInfo = processor.getStandaloneMicStatus();
+            if (micInfo.message.isNotEmpty())
+                calCompleteSubtitle += "\n" + micInfo.message;
+        }
+        calCompleteEndMs = now + 10000.0;
+        setCalibrationPhase (CalPhase::complete);
+        updateCalibrationModal();
     }
     else
     {
+        setCalibrationPhase (CalPhase::idle);
+        updateCalibrationModal();
         analyzer.setResult (nullptr);
         const juce::String why = (result != nullptr && ! result->error.empty())
                                      ? juce::String (result->error)
@@ -7336,8 +7658,15 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     }
     const bool calBusy = calPhase == CalPhase::prep || calPhase == CalPhase::countdown
                          || calPhase == CalPhase::recording || calPhase == CalPhase::analyzing
+                         || calPhase == CalPhase::complete
                          || processor.isCalRecording() || processor.isCalibrationStartPending()
                          || processor.isCalibrationAnalysisRunning();
+    if (calPhase == CalPhase::idle && ! calBusy && ! processor.isSessionRecording()
+        && ! processor.isSessionImportBusy() && ! quickTestCaptureActive
+        && processor.consumeAutoCalibrationRequest())
+    {
+        startGuidedCalibration();
+    }
     if (referenceCaptureDeadline > 0.0)
     {
         if (! processor.isSessionStartPending() && ! processor.isSessionRecording())
@@ -7585,6 +7914,16 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         else
             calModal.repaint();
     }
+    else if (calPhase == CalPhase::complete)
+    {
+        if (now >= calCompleteEndMs)
+            dismissCalibrationComplete();
+        else
+        {
+            updateCalibrationModal();
+            calModal.repaint();
+        }
+    }
     else
     {
         // A take captured by the processor before the editor existed (or left over from a
@@ -7731,6 +8070,11 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     {
         rightText = "Making your microphone sound dreamy...";
         rc = kAccent;
+    }
+    else if (calPhase == CalPhase::complete)
+    {
+        rightText = "Your radio voice is ready.";
+        rc = kStatusOk;
     }
     else if (liveBypassed)
     {
