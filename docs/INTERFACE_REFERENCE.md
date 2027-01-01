@@ -28,7 +28,7 @@ The console organizes all 15 processors into **four user-facing groups**:
 4. **Safety**: Limiter *(always pinned last)*
 
 - **Default chain (6 modules)**: **Gate**, **Denoise**, **EQ**, **Compressor**, **De-Esser**, and **Limiter** start inserted.
-- **Optional modules (9 modules via `+`)**: Hover between any two tabs to reveal the **+** insertion connector and insert any uninserted optional processor (**Plosive Filter**, **De-Click**, **Dynamic EQ**, **Gain Rider**, **Clarity**, **Room Echo Reduction**, **Pitch Correction**, **Voice FX**, or **Reverb**) at that exact slot.
+- **Optional modules (9 modules via `+`)**: Click the always-visible **+** button on the signal chain bar (or press **A**) to add an optional processor in its recommended slot, or hover any arrow between two tabs to reveal the **+** insertion connector and insert **Plosive Filter**, **De-Click**, **Dynamic EQ**, **Gain Rider**, **Clarity**, **Room Echo Reduction**, **Pitch Correction**, **Voice FX**, or **Reverb** at that exact slot.
 - **Docked right controls**: **Global** (Input Trim and Output Trim), **ORDER** (keyboard-accessible ordering popup), and **Reset** (restore default order) sit docked at the right edge of the horizontal chain strip.
 - **Membership vs. bypass**: Each module has an **Enabled** switch. Turning **Enabled** off bypasses DSP while keeping the tab visible with a hollow/dimmed status dot. Removing a module via its hover remove control bypasses it and returns it to the **+** menu.
 - **Cross-group drag reordering**: Drag any non-Limiter tab horizontally across groups ahead of the pinned **Limiter**. Unconventional orders display a warning and quick reset action.

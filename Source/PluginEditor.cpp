@@ -734,6 +734,19 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
                                                   juce::PathStrokeType::rounded));
         return;
     }
+    if (glyph == Glyph::plus)
+    {
+        const auto centre = b.getCentre();
+        constexpr float half = 4.5f;
+        juce::Path cross;
+        cross.startNewSubPath (centre.x - half, centre.y);
+        cross.lineTo (centre.x + half, centre.y);
+        cross.startNewSubPath (centre.x, centre.y - half);
+        cross.lineTo (centre.x, centre.y + half);
+        g.strokePath (cross, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::rounded));
+        return;
+    }
     if (glyph == Glyph::dropdown)
     {
         auto textBounds = b.reduced (8.0f, 0.0f);
@@ -2513,41 +2526,58 @@ void SessionBar::paint (juce::Graphics& g)
         g.setColour (kCardBorder);
         g.drawRoundedRectangle (cell.toFloat().reduced (0.5f), 6.0f, 1.0f);
 
-        const float iconX = (float) cell.getX() + 12.0f;
-        const float iconY = (float) cell.getY() + 15.0f;
-        const juce::Rectangle<float> iconBox (iconX, iconY, 15.0f, 16.0f);
+        const float cx = (float) cell.getX() + 16.0f;
+        const float cy = (float) cell.getCentreY();
+        const juce::PathStrokeType stroke (1.35f, juce::PathStrokeType::curved,
+                                           juce::PathStrokeType::rounded);
         g.setColour (i == 3 ? cells[i].valueColour : kTextSoft);
         if (i == 0)
         {
-            const float xs[] { 2.0f, 5.0f, 8.0f, 11.0f };
-            const float hs[] { 6.0f, 11.0f, 8.0f, 13.0f };
-            for (int b = 0; b < 4; ++b)
-                g.fillRoundedRectangle (iconBox.getX() + xs[b], iconBox.getCentreY() - hs[b] * 0.5f,
-                                        1.7f, hs[b], 0.8f);
+            const float dxs[] { -6.0f, -3.0f, 0.0f, 3.0f, 6.0f };
+            const float hs[] { 4.5f, 9.5f, 6.0f, 11.5f, 5.0f };
+            constexpr float barW = 1.65f;
+            for (int b = 0; b < 5; ++b)
+                g.fillRoundedRectangle (cx + dxs[b] - barW * 0.5f, cy - hs[b] * 0.5f,
+                                        barW, hs[b], barW * 0.5f);
         }
         else if (i == 1)
         {
-            g.drawRoundedRectangle (iconBox.getX() + 4.0f, iconBox.getY(), 7.0f, 10.0f, 3.2f, 1.1f);
-            juce::Path micBase;
-            micBase.addArc (iconBox.getX() + 2.0f, iconBox.getY() + 3.0f, 11.0f, 11.0f,
-                            juce::MathConstants<float>::pi * 0.12f,
-                            juce::MathConstants<float>::pi * 0.88f, true);
-            g.strokePath (micBase, juce::PathStrokeType (1.1f));
-            g.drawVerticalLine ((int) iconBox.getCentreX(), iconBox.getY() + 13.0f, iconBox.getBottom());
+            g.drawRoundedRectangle (cx - 2.6f, cy - 7.0f, 5.2f, 8.4f, 2.6f, 1.35f);
+            juce::Path micStand;
+            micStand.startNewSubPath (cx + 5.2f, cy - 2.2f);
+            micStand.lineTo (cx + 5.2f, cy - 1.0f);
+            micStand.addCentredArc (cx, cy - 1.0f, 5.2f, 5.0f, 0.0f,
+                                    juce::MathConstants<float>::halfPi,
+                                    juce::MathConstants<float>::pi * 1.5f, false);
+            micStand.lineTo (cx - 5.2f, cy - 2.2f);
+            micStand.startNewSubPath (cx, cy + 4.0f);
+            micStand.lineTo (cx, cy + 6.8f);
+            micStand.startNewSubPath (cx - 3.2f, cy + 6.8f);
+            micStand.lineTo (cx + 3.2f, cy + 6.8f);
+            g.strokePath (micStand, stroke);
         }
         else if (i == 2)
         {
-            juce::Path snr;
-            snr.startNewSubPath (iconBox.getX() + 1.0f, iconBox.getBottom() - 2.0f);
-            snr.lineTo (iconBox.getX() + 5.0f, iconBox.getCentreY() + 1.0f);
-            snr.lineTo (iconBox.getX() + 8.0f, iconBox.getCentreY() + 3.0f);
-            snr.lineTo (iconBox.getX() + 13.0f, iconBox.getY() + 1.0f);
-            g.strokePath (snr, juce::PathStrokeType (1.2f));
+            const float pivotY = cy + 2.4f;
+            juce::Path gauge;
+            gauge.addCentredArc (cx, pivotY, 6.2f, 6.2f, 0.0f,
+                                 -juce::MathConstants<float>::halfPi,
+                                 juce::MathConstants<float>::halfPi, true);
+            gauge.startNewSubPath (cx, pivotY);
+            gauge.lineTo (cx + 3.5f, pivotY - 4.2f);
+            g.strokePath (gauge, stroke);
+            g.fillEllipse (cx - 1.4f, pivotY - 1.4f, 2.8f, 2.8f);
         }
         else
         {
-            g.drawEllipse (iconBox.getX() + 1.0f, iconBox.getY() + 3.0f, 9.0f, 9.0f, 1.1f);
-            g.drawEllipse (iconBox.getX() + 5.0f, iconBox.getY() + 3.0f, 9.0f, 9.0f, 1.1f);
+            g.drawEllipse (cx - 5.0f, cy - 5.0f, 10.0f, 10.0f, 1.35f);
+            g.fillEllipse (cx - 1.5f, cy - 1.5f, 3.0f, 3.0f);
+            juce::Path ticks;
+            ticks.startNewSubPath (cx, cy - 7.0f); ticks.lineTo (cx, cy - 5.0f);
+            ticks.startNewSubPath (cx, cy + 5.0f); ticks.lineTo (cx, cy + 7.0f);
+            ticks.startNewSubPath (cx - 7.0f, cy); ticks.lineTo (cx - 5.0f, cy);
+            ticks.startNewSubPath (cx + 5.0f, cy); ticks.lineTo (cx + 7.0f, cy);
+            g.strokePath (ticks, stroke);
         }
 
         const auto labelArea = metricLabelBounds (i);
@@ -2808,8 +2838,7 @@ MeterCard::ScopeLabelBounds MeterCard::scopeLabelBoundsForAudit (int width, int 
     bool liveSignalAvailable, bool sessionAudition)
 {
     constexpr int padX = 14, padY = 8, splitGap = 12;
-    const int metersWidth = juce::jlimit (340, width / 2,
-        width >= 1040 ? width / 2 - 8 : width * 48 / 100);
+    const int metersWidth = juce::jlimit (340, width / 2, width * 48 / 100);
     const juce::Rectangle<float> scopeArea ((float) (padX + metersWidth + splitGap), (float) padY,
         (float) juce::jmax (120, width - padX - metersWidth - splitGap - padX),
         (float) juce::jmax (1, height - padY * 2));
@@ -2906,19 +2935,15 @@ void MeterCard::paint (juce::Graphics& g)
     const int w = getWidth(), h = getHeight();
     constexpr int padX = 14, padY = 8;
     const int splitGap = 12;
-    const int metersWidth = juce::jlimit (340, w / 2, w >= 1040 ? w / 2 - 8 : w * 48 / 100);
+    const int metersWidth = juce::jlimit (340, w / 2, w * 48 / 100);
     const auto metersArea = juce::Rectangle<int> (padX, padY, metersWidth, h - padY * 2);
     const auto scopeArea = juce::Rectangle<float> ((float) (metersArea.getRight() + splitGap), (float) padY,
         (float) juce::jmax (120, w - padX - metersArea.getRight() - splitGap), (float) (h - padY * 2));
 
-    const bool stackedMeterStrip = w < 1040;
-    const int colCount = stackedMeterStrip ? 2 : 4;
-    const int colGap = stackedMeterStrip ? 10 : 10;
+    constexpr int colCount = 2, colGap = 10, rowGap = 6;
     const int colW = (metersArea.getWidth() - colGap * (colCount - 1)) / colCount;
-    const int rowGap = 6;
     const int rowH = (metersArea.getHeight() - rowGap) / 2;
     const std::array<float, 5> dbfsTicks { -60.0f, -30.0f, -20.0f, -10.0f, 0.0f };
-    const auto tickFont = numFont (8.0f, false);
 
     auto drawSegmentedBar = [&] (juce::Rectangle<float> bar, float frac, bool peakOver)
     {
@@ -2987,28 +3012,17 @@ void MeterCard::paint (juce::Graphics& g)
             const float tx = bar.getX() + 1.0f + (bar.getWidth() - 2.0f) * tf;
             g.setColour (kTextDim.withAlpha (0.55f));
             g.drawVerticalLine ((int) tx, bar.getY() - 1.0f, bar.getBottom() + 1.0f);
-            if (! stackedMeterStrip && bar.getWidth() >= 130.0f)
-            {
-                g.setFont (tickFont);
-                g.setColour (kTextDim);
-                const auto label = isGr ? (tv > 0.0f ? "-" + juce::String ((int) tv) : "0") : juce::String ((int) tv);
-                const int lw = 24;
-                const int lx = juce::jlimit ((int) bar.getX() - 4, (int) bar.getRight() - lw + 4, (int) tx - lw / 2);
-                g.drawText (label, lx, (int) bar.getBottom() + 1, lw, 10, juce::Justification::centred, false);
-            }
         }
     };
 
-    // The reference-width layout is one horizontal strip. Narrow windows use two
-    // columns so metric names and live values keep separate space.
+    // Always render the four meters in a stable 2x2 grid at every window width.
     for (int kind = 0; kind < 4; ++kind)
     {
-        const int column = stackedMeterStrip ? kind % 2 : kind;
-        const int row = stackedMeterStrip ? kind / 2 : 0;
+        const int column = kind % 2;
+        const int row = kind / 2;
         const int x = metersArea.getX() + column * (colW + colGap);
-        const int y = metersArea.getY() + (stackedMeterStrip ? row * (rowH + rowGap) + 1 : 3);
-        const int barOffset = stackedMeterStrip ? 18 : 25;
-        const auto bar = juce::Rectangle<float> ((float) x, (float) (y + barOffset), (float) colW, 6.0f);
+        const int y = metersArea.getY() + row * (rowH + rowGap) + 1;
+        const auto bar = juce::Rectangle<float> ((float) x, (float) (y + 18), (float) colW, 6.0f);
 
         if (kind == 0 || kind == 2)
         {
@@ -3016,7 +3030,7 @@ void MeterCard::paint (juce::Graphics& g)
             const float val = isOut ? outDb : inDb;
             const float frac = juce::jlimit (0.0f, 1.0f, (val + 60.0f) / 60.0f);
             const bool clipped = val > -3.0f || (isOut && truePeak > 0.0f);
-            g.setFont (capsFont (stackedMeterStrip ? 7.8f : 8.2f));
+            g.setFont (capsFont (7.8f));
             g.setColour (kTextDim);
             g.drawText (isOut ? "OUTPUT" : "INPUT", x, y, colW / 2, 13, juce::Justification::centredLeft, false);
             g.setFont (numFont (9.5f, false));
@@ -3029,7 +3043,7 @@ void MeterCard::paint (juce::Graphics& g)
         {
             const float gr = juce::jmax (0.0f, grDb);
             const float frac = juce::jlimit (0.0f, 1.0f, gr / 12.0f);
-            g.setFont (capsFont (stackedMeterStrip ? 7.8f : 8.2f));
+            g.setFont (capsFont (7.8f));
             g.setColour (kTextDim);
             g.drawText ("GAIN REDUCTION",
                         x, y, colW - 44, 13, juce::Justification::centredLeft, false);
@@ -3051,24 +3065,12 @@ void MeterCard::paint (juce::Graphics& g)
             const bool clip = peakZone == mfui::MeterZone::red;
             const float lufsFrac = lufs <= -90.0f ? 0.0f : juce::jlimit (0.0f, 1.0f, (lufs + 48.0f) / 48.0f);
             const auto loudBar = bar.withTrimmedRight (18.0f);
-            if (stackedMeterStrip)
-            {
-                g.setFont (capsFont (7.8f));
-                g.setColour (kTextDim);
-                g.drawText ("LOUDNESS", x, y, 64, 13, juce::Justification::centredLeft, false);
-                g.setFont (numFont (10.0f, false));
-                g.setColour (mfui::meterZoneColour (peakZone));
-                g.drawFittedText (readout, x + 64, y, colW - 64, 14, juce::Justification::centredRight, 1);
-            }
-            else
-            {
-                g.setFont (capsFont (8.2f));
-                g.setColour (kTextDim);
-                g.drawText ("LOUDNESS", x, y, colW, 11, juce::Justification::centredLeft, false);
-                g.setFont (numFont (10.0f, false));
-                g.setColour (mfui::meterZoneColour (peakZone));
-                g.drawFittedText (readout, x, y + 11, colW, 14, juce::Justification::centredLeft, 1);
-            }
+            g.setFont (capsFont (7.8f));
+            g.setColour (kTextDim);
+            g.drawText ("LOUDNESS", x, y, 64, 13, juce::Justification::centredLeft, false);
+            g.setFont (numFont (10.0f, false));
+            g.setColour (mfui::meterZoneColour (peakZone));
+            g.drawFittedText (readout, x + 64, y, colW - 64, 14, juce::Justification::centredRight, 1);
             drawSolidBar (loudBar, lufsFrac, clip ? kStatusWarn : kAccent);
             const float targetX = loudBar.getX() + 1.0f + (loudBar.getWidth() - 2.0f) * ((-16.0f + 48.0f) / 48.0f);
             g.setColour (kTextDim.withAlpha (0.75f));
@@ -3078,13 +3080,6 @@ void MeterCard::paint (juce::Graphics& g)
             g.fillEllipse ((float) x + (float) colW - 14.0f, ledY, 5.0f, 5.0f);
             g.setColour (clip ? kStatusWarn : hot ? kAccent : kStatusWarn.withAlpha (0.28f));
             g.fillEllipse ((float) x + (float) colW - 6.0f, ledY, 5.0f, 5.0f);
-            if (! stackedMeterStrip)
-            {
-                g.setFont (capsFont (8.5f));
-                g.setColour (kTextMuted);
-                g.drawText ("Integrated / true peak", x, y + 33, colW, 12,
-                            juce::Justification::centredLeft, false);
-            }
         }
     }
 
@@ -3664,14 +3659,14 @@ void ChainStripViewport::paintOverChildren (juce::Graphics& g)
     const int fadeWidth = juce::jmin (24, getWidth() / 8);
     if (getViewPositionX() > 0)
     {
-        juce::ColourGradient fade (kCard, 0.0f, 0.0f, kCard.withAlpha (0.0f), (float) fadeWidth, 0.0f, false);
+        juce::ColourGradient fade (kCard, 2.0f, 0.0f, kCard.withAlpha (0.0f), (float) fadeWidth, 0.0f, false);
         g.setGradientFill (fade);
         g.fillRect (0, 0, fadeWidth, getHeight());
     }
     if (getViewPositionX() + getWidth() < viewed->getWidth())
     {
         juce::ColourGradient fade (kCard.withAlpha (0.0f), (float) (getWidth() - fadeWidth), 0.0f,
-                                  kCard, (float) getWidth(), 0.0f, false);
+                                  kCard, (float) (getWidth() - 2), 0.0f, false);
         g.setGradientFill (fade);
         g.fillRect (getWidth() - fadeWidth, 0, fadeWidth, getHeight());
     }
@@ -3681,8 +3676,16 @@ SignalChainBar::SignalChainBar (TurdPolishAudioProcessor& p) : proc (p)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Signal chain. Use left and right arrows to reorder, up and down to select, A to add a processor, and G for Global controls.");
-    setTooltip ("Select a processor to edit it. Drag a tab to reorder. Bypassed processors stay in the chain.");
+    setTooltip ("Select a processor to edit it. Drag a tab to reorder, or hover an arrow between processors to insert one. Bypassed processors stay in the chain.");
     refreshEnabledStates();
+}
+
+bool SignalChainBar::hasUninsertedModules() const noexcept
+{
+    for (int module = 0; module < moduleCount; ++module)
+        if (module != (int) Module::limiter && ! insertedCache[(size_t) module])
+            return true;
+    return false;
 }
 
 int SignalChainBar::tabWidth (int module) const
@@ -3705,20 +3708,25 @@ std::vector<int> SignalChainBar::visibleModules (int excluding) const
 
 int SignalChainBar::getContentWidth() const
 {
-    int width = 16 + 28;
-    for (const int module : visibleModules()) width += tabWidth (module) + 18;
+    const auto visible = visibleModules();
+    int width = leadingGapPx + trailingPadPx;
+    for (size_t i = 0; i < visible.size(); ++i)
+    {
+        width += tabWidth (visible[i]);
+        if (i + 1 < visible.size()) width += connectorGapPx;
+    }
     return width;
 }
 
 juce::Rectangle<int> SignalChainBar::rowBounds (int module) const
 {
     if (! juce::isPositiveAndBelow (module, moduleCount) || ! insertedCache[(size_t) module]) return {};
-    int x = 8;
+    int x = leadingGapPx;
     for (const int id : visibleModules())
     {
         const auto bounds = juce::Rectangle<int> (x, 6, tabWidth (id), 34);
         if (id == module) return bounds;
-        x += bounds.getWidth() + 18;
+        x += bounds.getWidth() + connectorGapPx;
     }
     return {};
 }
@@ -3842,9 +3850,8 @@ void SignalChainBar::openOrderMenu (juce::Component* anchor)
 int SignalChainBar::gapCentreX (int gap) const
 {
     const auto visible = visibleModules();
-    if (visible.empty()) return 16;
-    if (gap <= 0) return 16;
-    if (gap >= (int) visible.size()) return rowBounds (visible.back()).getRight() + 9;
+    if (visible.empty() || gap <= 0) return leadingGapPx / 2;
+    if (gap >= (int) visible.size()) return rowBounds (visible.back()).getRight() + trailingPadPx / 2;
     return (rowBounds (visible[(size_t) gap - 1]).getRight()
             + rowBounds (visible[(size_t) gap]).getX()) / 2;
 }
@@ -3852,9 +3859,20 @@ int SignalChainBar::gapCentreX (int gap) const
 int SignalChainBar::gapAtX (int x) const
 {
     const auto visible = visibleModules();
-    for (int gap = 0; gap <= (int) visible.size(); ++gap)
-        if (std::abs (x - gapCentreX (gap)) <= 9) return gap;
+    if (visible.empty()) return -1;
+    if (x >= 0 && x < leadingGapPx) return 0;
+    for (int gap = 1; gap < (int) visible.size(); ++gap)
+        if (std::abs (x - gapCentreX (gap)) <= connectorGapPx / 2) return gap;
     return -1;
+}
+
+juce::Rectangle<float> SignalChainBar::plusIndicatorBounds (int gap) const
+{
+    const auto visible = visibleModules();
+    if (gap < 0 || gap >= (int) visible.size()) return {};
+    const float cx = (float) gapCentreX (gap);
+    constexpr float cy = 23.0f;
+    return { cx - plusDiameterPx * 0.5f, cy - plusDiameterPx * 0.5f, plusDiameterPx, plusDiameterPx };
 }
 
 void SignalChainBar::moveModuleToGap (int module, int requestedGap)
@@ -3921,11 +3939,27 @@ void SignalChainBar::removeModule (int module)
     }
 }
 
-void SignalChainBar::showAddMenu (int gap)
+void SignalChainBar::insertModuleInRecommendedSlot (int module)
+{
+    if (! juce::isPositiveAndBelow (module, moduleCount) || module == (int) Module::limiter
+        || proc.isModuleInserted (module)) return;
+    if (orderCache != defaultModuleOrder)
+    {
+        insertModule (module, juce::jmax (0, (int) visibleModules().size() - 1));
+        return;
+    }
+    proc.setModuleInserted (module, true);
+    setParameter (moduleEnabledId (module), 1.0f);
+    refreshEnabledStates();
+    setSelected (module);
+    if (onSelect) onSelect (module);
+}
+
+juce::PopupMenu SignalChainBar::buildAddMenu (bool& any) const
 {
     juce::PopupMenu menu;
     menu.setLookAndFeel (&getLookAndFeel());
-    bool any = false;
+    any = false;
     for (int group = 0; group < 4; ++group)
     {
         juce::PopupMenu groupMenu;
@@ -3941,12 +3975,43 @@ void SignalChainBar::showAddMenu (int gap)
         }
     }
     if (! any) menu.addItem (1000, "All movable processors are inserted", false);
+    return menu;
+}
+
+void SignalChainBar::openAddMenu (juce::Component* anchor)
+{
+    bool any = false;
+    auto menu = buildAddMenu (any);
+    juce::Component::SafePointer<SignalChainBar> safe (this);
+    auto* target = anchor;
+    if (target == nullptr)
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            if (auto* parent = viewport->getParentComponent())
+                target = parent->findChildWithID ("signal-chain-add");
+    if (target == nullptr) target = this;
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+        [safe] (int result)
+        {
+            if (safe != nullptr && result > 0 && result <= moduleCount)
+                safe->insertModuleInRecommendedSlot (result - 1);
+        });
+}
+
+void SignalChainBar::showAddMenu (int gap)
+{
+    bool any = false;
+    auto menu = buildAddMenu (any);
+    activeMenuGap = gap;
+    repaint();
     juce::Component::SafePointer<SignalChainBar> safe (this);
     const auto target = localAreaToGlobal (juce::Rectangle<int> (gapCentreX (gap) - 2, 6, 4, 34));
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (target),
         [safe, gap] (int result)
         {
-            if (safe != nullptr && result > 0 && result <= moduleCount)
+            if (safe == nullptr) return;
+            safe->activeMenuGap = -1;
+            safe->repaint();
+            if (result > 0 && result <= moduleCount)
                 safe->insertModule (result - 1, gap);
         });
 }
@@ -3955,23 +4020,38 @@ void SignalChainBar::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
     const auto visible = visibleModules();
-    for (int gap = 0; gap <= (int) visible.size(); ++gap)
+    const int activePlusGap = hoveredGap >= 0 ? hoveredGap : activeMenuGap;
+    for (int gap = 0; gap < (int) visible.size(); ++gap)
     {
-        const bool showPlus = ! dragging && gap == hoveredGap;
+        const bool showPlus = ! dragging && gap == activePlusGap;
         const float cx = (float) gapCentreX (gap);
+        constexpr float cy = 23.0f;
         if (gap == dropGap)
         {
             g.setColour (kAccent);
             g.fillRoundedRectangle (cx - 1.5f, 4.0f, 3.0f, 38.0f, 1.5f);
         }
-        if (showPlus)
+        else if (showPlus)
         {
+            const auto circle = plusIndicatorBounds (gap);
             g.setColour (kAmberBg);
-            g.fillEllipse (cx - 9.0f, 13.0f, 18.0f, 18.0f);
+            g.fillEllipse (circle);
             g.setColour (kAccent);
-            g.drawEllipse (cx - 9.0f, 13.0f, 18.0f, 18.0f, 1.0f);
-            g.drawLine (cx - 4.0f, 22.0f, cx + 4.0f, 22.0f, 1.4f);
-            g.drawLine (cx, 18.0f, cx, 26.0f, 1.4f);
+            g.drawEllipse (circle.reduced (0.5f), 1.1f);
+            g.drawLine (cx - 3.5f, cy, cx + 3.5f, cy, 1.4f);
+            g.drawLine (cx, cy - 3.5f, cx, cy + 3.5f, 1.4f);
+        }
+        else if (gap > 0)
+        {
+            juce::Path arrow;
+            arrow.startNewSubPath (cx - 5.0f, cy);
+            arrow.lineTo (cx + 4.2f, cy);
+            arrow.startNewSubPath (cx + 1.0f, cy - 3.3f);
+            arrow.lineTo (cx + 4.6f, cy);
+            arrow.lineTo (cx + 1.0f, cy + 3.3f);
+            g.setColour (kTextDim.interpolatedWith (kTextSoft, 0.35f));
+            g.strokePath (arrow, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
         }
     }
     for (const int module : visible)
@@ -4072,6 +4152,10 @@ void SignalChainBar::mouseDown (const juce::MouseEvent& event)
     }
     if (const int gap = gapAtX (event.x); gap >= 0)
     {
+        stopTimer();
+        pendingHoveredGap = -1;
+        hoveredGap = gap;
+        repaint();
         showAddMenu (gap);
         return;
     }
@@ -4082,7 +4166,7 @@ void SignalChainBar::mouseMove (const juce::MouseEvent& event)
     int moduleUnderPointer = -1;
     for (const int module : visibleModules())
         if (rowBounds (module).contains (event.getPosition())) { moduleUnderPointer = module; break; }
-    const int gap = moduleUnderPointer < 0 ? gapAtX (event.x) : -1;
+    const int gap = (moduleUnderPointer < 0 && event.y >= 4 && event.y <= 42) ? gapAtX (event.x) : -1;
     if (hoveredModule != moduleUnderPointer)
     {
         hoveredModule = moduleUnderPointer;
@@ -4181,8 +4265,11 @@ bool SignalChainBar::keyPressed (const juce::KeyPress& key)
     }
     if (key == juce::KeyPress ('a', juce::ModifierKeys::noModifiers, 0))
     {
-        const auto visible = visibleModules();
-        showAddMenu ((int) visible.size());
+        juce::Component* anchor = nullptr;
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            if (auto* parent = viewport->getParentComponent())
+                anchor = parent->findChildWithID ("signal-chain-add");
+        openAddMenu (anchor);
         return true;
     }
     if (key == juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 0))
@@ -6512,6 +6599,17 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     chainOrderButton.fontSize = 9.5f;
     chainOrderButton.onClick = [this] { chain.openOrderMenu (&chainOrderButton); };
     consolePage.addAndMakeVisible (chainOrderButton);
+    chainAddButton.setComponentID ("signal-chain-add");
+    chainAddButton.setButtonText ({});
+    chainAddButton.setTitle ("Add processor");
+    chainAddButton.setTooltip ("Add a processor to the signal chain (A). Hover an arrow between processors to insert at a specific slot.");
+    chainAddButton.glyph = ConsoleButton::Glyph::plus;
+    chainAddButton.fill = kAmberBg;
+    chainAddButton.border = kAccent;
+    chainAddButton.textColour = kAccent;
+    chainAddButton.radius = 14.0f;
+    chainAddButton.onClick = [this] { chain.openAddMenu (&chainAddButton); };
+    consolePage.addAndMakeVisible (chainAddButton);
     chainGlobalButton.setComponentID ("signal-chain-global");
     chainGlobalButton.setButtonText ("Global");
     chainGlobalButton.setTooltip ("Open global input, output, and monitoring controls.");
@@ -6575,6 +6673,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consolePage.addAndMakeVisible (chainViewport);
     chainRailTitle.toFront (false);
     chainOrderButton.toFront (false);
+    chainAddButton.toFront (false);
     chainGlobalButton.toFront (false);
     chainResetButton.toFront (false);
     chain.onSelect = [this] (int index) { selectModule (index); };
@@ -7967,6 +8066,18 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     meters.setInputGuidance (processor.isInputSilent() && ! sessionPlaying && ! micStatus.inputMuted,
                              processor.supportsStandalone());
     chain.refreshEnabledStates();
+    const bool canInsertMore = chain.hasUninsertedModules();
+    const auto addFill = canInsertMore ? kAmberBg : kInset;
+    const auto addBorder = canInsertMore ? kAccent : kCardBorder;
+    const auto addInk = canInsertMore ? kAccent : kTextDim;
+    if (chainAddButton.fill != addFill || chainAddButton.border != addBorder
+        || chainAddButton.textColour != addInk)
+    {
+        chainAddButton.fill = addFill;
+        chainAddButton.border = addBorder;
+        chainAddButton.textColour = addInk;
+        chainAddButton.repaint();
+    }
     const auto currentChainParams = processor.getDisplayedChainParams();
     const bool customChainOrder = resolveModuleOrder (currentChainParams.modulePositions,
         currentChainParams.chainOrder) != defaultModuleOrder;
@@ -8244,6 +8355,7 @@ void TurdPolishAudioProcessorEditor::updatePanelVisibility()
     chainRailFrame.setVisible (showProcessing);
     chainRailTitle.setVisible (false);
     chainOrderButton.setVisible (showProcessing);
+    chainAddButton.setVisible (showProcessing);
     chainGlobalButton.setVisible (showProcessing);
     chainResetButton.setVisible (showProcessing);
     chainViewport.setVisible (showProcessing);
@@ -8346,8 +8458,7 @@ void TurdPolishAudioProcessorEditor::resized()
     const auto window = getLocalBounds();
     calModal.setBounds (window);
 
-    constexpr int sessionHeight = 232, analyzerHeight = 190;
-    const int meterHeight = window.getWidth() >= 1040 ? 96 : 104;
+    constexpr int sessionHeight = 232, analyzerHeight = 190, meterHeight = 104;
     constexpr int gap = 6, sectionHeight = 30, bottomPadding = 8, footerHeight = 26;
     constexpr int headerHeight = 86, contentGap = 10;
     const bool showAnalysis = analysisHeader.getToggleState();
@@ -8532,12 +8643,13 @@ void TurdPolishAudioProcessorEditor::resized()
         chainRailFrame.setBounds (chainBounds);
         chainRailTitle.setBounds (0, 0, 0, 0);
         constexpr int actionGap = 6;
-        const int resetW = 58, orderW = 76, globalW = 76;
-        const int actionWidth = resetW + orderW + globalW + actionGap * 2;
+        const int addSize = 28, resetW = 54, orderW = 70, globalW = 68;
+        const int actionWidth = addSize + globalW + orderW + resetW + actionGap * 3;
         chainResetButton.setBounds (chainBounds.getRight() - resetW - 8, chainBounds.getY() + 10, resetW, 30);
         chainOrderButton.setBounds (chainResetButton.getX() - actionGap - orderW, chainBounds.getY() + 10, orderW, 30);
         chainGlobalButton.setBounds (chainOrderButton.getX() - actionGap - globalW, chainBounds.getY() + 10, globalW, 30);
-        const auto chainBody = chainBounds.withTrimmedLeft (1).withTrimmedRight (actionWidth + 8)
+        chainAddButton.setBounds (chainGlobalButton.getX() - actionGap - addSize, chainBounds.getY() + 11, addSize, addSize);
+        const auto chainBody = chainBounds.withTrimmedLeft (1).withTrimmedRight (actionWidth + 8 + actionGap)
                                       .withTrimmedTop (1).withTrimmedBottom (1);
         chainViewport.setBounds (chainBody);
         chain.setSize (juce::jmax (0, chain.getContentWidth()), chain.getContentHeight());
@@ -8548,6 +8660,7 @@ void TurdPolishAudioProcessorEditor::resized()
     }
     else
     {
+        chainAddButton.setBounds (0, 0, 0, 0);
         chainViewport.setBounds (0, 0, 0, 0);
         chainOverview.setBounds (0, 0, 0, 0);
     }

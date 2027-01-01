@@ -206,7 +206,7 @@ public:
 
     enum class Glyph { none, record, play, stop, speaker, close, calibrate, signal, dropdown,
                        liveMuted, slotOne, slotTwo, keyboard, info, reset, save, liveBypass,
-                       loop, folder, download };
+                       loop, folder, download, plus };
     Glyph glyph = Glyph::none;
 
     void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
@@ -482,15 +482,23 @@ public:
 class SignalChainBar : public CardComponent, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
+    static constexpr int leadingGapPx = 22;
+    static constexpr int connectorGapPx = 26;
+    static constexpr int trailingPadPx = 12;
+    static constexpr float plusDiameterPx = 16.0f;
+
     explicit SignalChainBar (TurdPolishAudioProcessor& proc);
 
     std::function<void (int)> onSelect;
     void setSelected (int module);
     void refreshEnabledStates();
+    bool hasUninsertedModules() const noexcept;
     int getContentHeight() const noexcept { return 46; }
     int getContentWidth() const;
     void scrollSelectionIntoView();
     void openOrderMenu (juce::Component* anchor = nullptr);
+    void openAddMenu (juce::Component* anchor = nullptr);
+    void insertModuleInRecommendedSlot (int module);
     void resetOrder();
 
     void paint (juce::Graphics&) override;
@@ -507,8 +515,9 @@ public:
     juce::Rectangle<int> statusIndicatorBounds (int module) const;
     juce::Rectangle<int> dragHandleBounds (int module) const;
     juce::Rectangle<int> pinIndicatorBounds (int module) const;
+    juce::Rectangle<float> plusIndicatorBounds (int gap) const;
     int dropIndicatorGap() const noexcept { return dropGap; }
-    int hoveredGapIndex() const noexcept { return hoveredGap; }
+    int hoveredGapIndex() const noexcept { return hoveredGap >= 0 ? hoveredGap : activeMenuGap; }
     bool isDraggingModule() const noexcept { return dragging; }
     int selectedModule() const noexcept { return selected; }
 
@@ -518,6 +527,7 @@ private:
     int hoveredModule = -1;
     int hoveredGap = -1;
     int pendingHoveredGap = -1;
+    int activeMenuGap = -1;
     int dragModule = -1;
     int pressedStatusModule = -1;
     int dropGap = -1;
@@ -536,6 +546,7 @@ private:
     void moveModuleToGap (int module, int gap);
     void insertModule (int module, int gap);
     void removeModule (int module);
+    juce::PopupMenu buildAddMenu (bool& hasAnyItems) const;
     void showAddMenu (int gap);
 };
 
@@ -839,7 +850,7 @@ private:
     std::array<ConsoleButton, 2> pinnedPresetButtons;
     std::array<ConsoleButton, 2> pinnedPresetSaveButtons;
     ConsoleButton muteMicButton, micCheckButton, shortcutsButton, utilityButton;
-    ConsoleButton chainGlobalButton, chainResetButton;
+    ConsoleButton chainAddButton, chainGlobalButton, chainResetButton;
     RouteStatusLabel micStatusLabel;
     juce::Label presetModifiedBadge;
     StandaloneMicStatus micStatus;

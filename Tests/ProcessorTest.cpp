@@ -990,7 +990,7 @@ static int saveCurrentConsoleSnapshot()
         if (sessionCard != nullptr)
             sessionCard->markCalibrationSession();
         const bool referenceGeometry = sessionCard != nullptr && sessionCard->getHeight() == 214
-            && meterCard != nullptr && meterCard->getHeight() == 96;
+            && meterCard != nullptr && meterCard->getHeight() == 104;
         auto referenceImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
         auto referenceFile = juce::File::getCurrentWorkingDirectory().getChildFile (
             "build/ui_session_meter_reference_width.png");
@@ -1467,6 +1467,7 @@ static int testSoundControlsDisclosure()
     auto* chainFrame = dynamic_cast<CardComponent*> (findById (findById, *editor, "signal-chain-frame"));
     auto* chainTitle = dynamic_cast<juce::Label*> (findById (findById, *editor, "signal-chain-title"));
     auto* chainOrder = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-order"));
+    auto* chainAdd = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-add"));
     auto* chainGlobal = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-global"));
     auto* chainReset = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-reset-order"));
     auto* status = dynamic_cast<juce::Button*> (findById (findById, *editor, "active-preset-status"));
@@ -1481,7 +1482,7 @@ static int testSoundControlsDisclosure()
     auto* saveSlotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-save-2"));
     if (primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr
         || chainRail == nullptr || chainFrame == nullptr || chainTitle == nullptr || chainOrder == nullptr
-        || chainGlobal == nullptr || chainReset == nullptr
+        || chainAdd == nullptr || chainGlobal == nullptr || chainReset == nullptr
         || status == nullptr || modifiedBadge == nullptr || viewport == nullptr
         || chainViewport == nullptr || slotOne == nullptr || slotTwo == nullptr
         || saveSlotOne == nullptr || saveSlotTwo == nullptr || help == nullptr
@@ -1495,7 +1496,7 @@ static int testSoundControlsDisclosure()
         && primary->getButtonText() == "Calibrate"
         && disclosure->getToggleState() && ! overview->isVisible() && chainRail->isVisible()
         && chainFrame->isVisible() && ! chainTitle->isVisible() && chainOrder->isVisible()
-        && chainGlobal->isVisible() && chainReset->isVisible()
+        && chainAdd->isVisible() && chainGlobal->isVisible() && chainReset->isVisible()
         && disclosure->getDescription().isNotEmpty() && help->isVisible() && reset->isVisible()
         && (! proc->supportsStandalone() || (shortcuts != nullptr && shortcuts->isVisible()));
     const bool layoutFits = ! disclosure->getBounds().intersects (help->getBounds())
@@ -1859,6 +1860,57 @@ static int testChainRailKeyboardReachability()
     };
     bool everyDragSlotReached = true;
     const int movableCount = (int) Module::limiter;
+    bool connectorGeometryOk = true;
+    {
+        const auto current = orderForUi();
+        const auto firstRow = rail->rowBounds (current.front());
+        connectorGeometryOk = firstRow.getX() == SignalChainBar::leadingGapPx;
+        for (size_t i = 1; i < current.size(); ++i)
+        {
+            const auto prevRow = rail->rowBounds (current[i - 1]);
+            const auto nextRow = rail->rowBounds (current[i]);
+            const auto plusBounds = rail->plusIndicatorBounds ((int) i);
+            connectorGeometryOk = connectorGeometryOk
+                && nextRow.getX() - prevRow.getRight() == SignalChainBar::connectorGapPx
+                && plusBounds.getX() - (float) prevRow.getRight() >= 4.5f
+                && (float) nextRow.getX() - plusBounds.getRight() >= 4.5f;
+        }
+    }
+    const auto arrowSnapshot = rail->createComponentSnapshot (rail->getLocalBounds(), true);
+    bool arrowRendered = false;
+    {
+        const auto current = orderForUi();
+        const int arrowCentreX = (rail->rowBounds (current[0]).getRight()
+                                  + rail->rowBounds (current[1]).getX()) / 2;
+        for (int dy = -4; dy <= 4; ++dy)
+            for (int dx = -6; dx <= 6; ++dx)
+                if (arrowSnapshot.getPixelAt (arrowCentreX + dx, 23 + dy) != mfui::kCard)
+                    arrowRendered = true;
+    }
+    bool hoverPlusClearanceOk = false;
+    {
+        const auto current = orderForUi();
+        const auto prevRow = rail->rowBounds (current[0]);
+        const auto nextRow = rail->rowBounds (current[1]);
+        const int gapX = (prevRow.getRight() + nextRow.getX()) / 2;
+        const juce::Point<float> hoverPos ((float) gapX, 23.0f);
+        const auto hoverNow = juce::Time::getCurrentTime();
+        const juce::MouseEvent moveEv (mouseSource, hoverPos, juce::ModifierKeys(), 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, rail, rail, hoverNow, hoverPos, hoverNow, 0, false);
+        rail->mouseMove (moveEv);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (140);
+        const auto hoverSnapshot = rail->createComponentSnapshot (rail->getLocalBounds(), true);
+        int plusPixels = 0;
+        for (int dy = -6; dy <= 6; ++dy)
+            for (int dx = -6; dx <= 6; ++dx)
+                if (hoverSnapshot.getPixelAt (gapX + dx, 23 + dy) == mfui::kAccent)
+                    ++plusPixels;
+        hoverPlusClearanceOk = rail->hoveredGapIndex() == 1
+            && plusPixels > 0
+            && hoverSnapshot.getPixelAt (prevRow.getRight() + 2, 23) == mfui::kCard
+            && hoverSnapshot.getPixelAt (nextRow.getX() - 3, 23) == mfui::kCard;
+        rail->mouseExit (moveEv);
+    }
     for (int destination = 0; destination < movableCount; ++destination)
     {
         const auto current = orderForUi();
@@ -1928,15 +1980,16 @@ static int testChainRailKeyboardReachability()
         && allRowsInContent && globalScrolledIntoView && finalModuleVisible
         && orderKeyHandled && beforeOrder != afterOrder && everyDragSlotReached
         && disabledClarityAffordancesStable && afterOrder.back() == (int) Module::limiter
-        && narrowFadePixels;
+        && narrowFadePixels && connectorGeometryOk && arrowRendered && hoverPlusClearanceOk;
     if (! ok)
-        std::printf ("FAIL: chain keyboard/scroll access (focus=%d scroll=%d rows=%d visited=%d global=%d order=%d fade=%d)\n",
+        std::printf ("FAIL: chain keyboard/scroll access (focus=%d scroll=%d rows=%d visited=%d global=%d order=%d fade=%d conn=%d arrow=%d hoverPlus=%d)\n",
                      rail->getWantsKeyboardFocus() ? 1 : 0,
                       rail->getWidth() > viewport->getWidth() ? 1 : 0,
                      allRowsInContent ? 1 : 0, everyModuleVisited ? 1 : 0,
                      globalScrolledIntoView ? 1 : 0,
                      beforeOrder != afterOrder && everyDragSlotReached && disabledClarityAffordancesStable ? 1 : 0,
-                     narrowFadePixels ? 1 : 0);
+                     narrowFadePixels ? 1 : 0, connectorGeometryOk ? 1 : 0,
+                     arrowRendered ? 1 : 0, hoverPlusClearanceOk ? 1 : 0);
     if (! ok)
     {
         std::printf ("  keyboard=%d viewed=%d finalLimiterVisible=%d orderKey=%d pinned=%d dragSlots=%d clarityAffordances=%d focusRequested=%d\n",
@@ -2021,6 +2074,10 @@ static int testMicConnectionCheck()
     auto* shortcuts = dynamic_cast<juce::Button*> (findById (findById, *editor, "keyboard-shortcuts"));
     auto* options = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "console-utilities"));
     auto* chainBar = dynamic_cast<SignalChainBar*> (findById (findById, *editor, "signal-chain-rail"));
+    auto* chainAddBtn = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-add"));
+    auto* chainGlobalBtn = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "signal-chain-global"));
+    auto* chainVp = dynamic_cast<ChainStripViewport*> (findById (findById, *editor, "signal-chain-viewport"));
+    auto* meterStrip = dynamic_cast<MeterCard*> (findById (findById, *editor, "meter-card"));
     auto* session = dynamic_cast<SessionBar*> (findById (findById, *editor, "session-bar"));
     auto* slotOne = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-1"));
     auto* slotTwo = dynamic_cast<ConsoleButton*> (findById (findById, *editor, "preset-quick-slot-2"));
@@ -2176,6 +2233,25 @@ static int testMicConnectionCheck()
         && liveBypass->getY() == primary->getY()
         && liveBypass->getHeight() == 30
         && primary->getBounds().getCentreY() == liveState->getBounds().getCentreY();
+    bool recommendedInsertOk = false;
+    if (chainBar != nullptr)
+    {
+        const bool wasDynamicEqInserted = proc->isModuleInserted ((int) Module::dynamicEq);
+        proc->setModuleInserted ((int) Module::dynamicEq, false);
+        proc->getAPVTS().getParameter (moduleEnabledId ((int) Module::dynamicEq))->setValueNotifyingHost (0.0f);
+        chainBar->resetOrder();
+        chainBar->refreshEnabledStates();
+        chainBar->insertModuleInRecommendedSlot ((int) Module::dynamicEq);
+        const auto afterInsertParams = proc->getDisplayedChainParams();
+        const auto afterInsertOrder = resolveModuleOrder (afterInsertParams.modulePositions,
+                                                          afterInsertParams.chainOrder);
+        recommendedInsertOk = proc->isModuleInserted ((int) Module::dynamicEq)
+            && proc->getAPVTS().getRawParameterValue (moduleEnabledId ((int) Module::dynamicEq))->load() > 0.5f
+            && afterInsertOrder == defaultModuleOrder;
+        proc->setModuleInserted ((int) Module::dynamicEq, wasDynamicEqInserted);
+        chainBar->refreshEnabledStates();
+    }
+
     bool responsiveHeadersFit = true;
     const auto quickSlotTextFits = [] (const ConsoleButton& button)
     {
@@ -2209,7 +2285,40 @@ static int testMicConnectionCheck()
             && quickSlotTextFits (*slotOne) && quickSlotTextFits (*slotTwo)
             && liveState->getBounds().getCentreY() == primary->getBounds().getCentreY()
             && check->getY() == slotOne->getY() && metricCardsFit
+            && chainAddBtn != nullptr && chainGlobalBtn != nullptr && chainVp != nullptr
+            && chainAddBtn->isVisible()
+            && chainVp->getRight() <= chainAddBtn->getX()
+            && chainAddBtn->getRight() <= chainGlobalBtn->getX()
+            && meterStrip != nullptr && meterStrip->getHeight() == 104
             && options->isVisible() && routePill;
+    }
+    bool metricIconsBalanced = true;
+    {
+        editor->setSize (1000, 640);
+        const auto sessionSnap = session->createComponentSnapshot (session->getLocalBounds(), true);
+        for (int metric = 0; metric < 4; ++metric)
+        {
+            const auto card = session->metricCardBounds (metric);
+            const int cx = card.getX() + 16;
+            const int y0 = card.getY() + 12;
+            const int y1 = card.getBottom() - 12;
+            bool hasLeft = false, hasRight = false, gutterClear = true;
+            for (int y = y0; y <= y1; ++y)
+            {
+                for (int x = cx - 7; x <= cx - 2; ++x)
+                    if (sessionSnap.getPixelAt (x, y) != mfui::kControl) hasLeft = true;
+                for (int x = cx + 2; x <= cx + 7; ++x)
+                    if (sessionSnap.getPixelAt (x, y) != mfui::kControl) hasRight = true;
+                for (int x = card.getX() + 28; x <= card.getX() + 30; ++x)
+                    if (sessionSnap.getPixelAt (x, y) != mfui::kControl) gutterClear = false;
+            }
+            if (! hasLeft || ! hasRight || ! gutterClear)
+            {
+                std::printf ("FAIL: metric icon %d balance (left=%d right=%d gutterClear=%d)\n",
+                             metric, hasLeft ? 1 : 0, hasRight ? 1 : 0, gutterClear ? 1 : 0);
+                metricIconsBalanced = false;
+            }
+        }
     }
     bool scopeLabelsNoOverlap = true;
     for (const int width : { 760, 960, 1338 })
@@ -3088,8 +3197,8 @@ static int testMicConnectionCheck()
         && keyboardFocusRing && mouseFocusRingSuppressed
         && keyboardRingPixels > 0 && mouseRingPixels == 0
         && statusDotClickToggles
-        && chainAdjacentDropNoSkip
-        && scopeLabelsNoOverlap
+        && chainAdjacentDropNoSkip && recommendedInsertOk
+        && scopeLabelsNoOverlap && metricIconsBalanced
         && wideMicSnapshotSaved && tallMicSnapshotSaved
         && micSnapshotSaved && signalCheckOpened && auditArtifactsSaved;
     if (! ok)

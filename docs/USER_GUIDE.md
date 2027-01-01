@@ -62,7 +62,7 @@ The chain is organized into **four user-facing groups**:
 4. **Safety**: Limiter *(always pinned last)*
 
 - **Default chain (6 modules)**: **Gate**, **Denoise**, **EQ**, **Compressor**, **De-Esser**, and **Limiter** start inserted in the chain.
-- **Optional modules (9 modules via `+`)**: Hover between any two tabs to reveal the **+** insertion connector and add **Plosive Filter**, **De-Click**, **Dynamic EQ**, **Gain Rider**, **Clarity**, **Room Echo Reduction**, **Pitch Correction**, **Voice FX**, or **Reverb** at that exact slot.
+- **Optional modules (9 modules via `+`)**: Click the always-visible **+** button on the signal chain bar (or press **A**) to add an optional processor in its recommended slot, or hover any arrow between two tabs to reveal the **+** insertion connector and add **Plosive Filter**, **De-Click**, **Dynamic EQ**, **Gain Rider**, **Clarity**, **Room Echo Reduction**, **Pitch Correction**, **Voice FX**, or **Reverb** at that exact slot.
 - **Bypass vs. Remove**: Toggling **Enabled** off bypasses a processor while keeping its tab in the chain with a hollow/dimmed status dot. Removing a module (via its hover remove control) bypasses it and returns it to the **+** menu.
 - **Cross-group reordering**: Drag module tabs horizontally anywhere ahead of the pinned **Limiter** (or use the **ORDER** menu and keyboard controls). Unconventional orders show a subtle notice with a one-click **Reset** order option.
 - **Knobs & values**: Drag knobs vertically, use arrow keys when focused, double-click a knob to reset it, or double-click its value readout to type a number.
