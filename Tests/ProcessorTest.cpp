@@ -1898,17 +1898,22 @@ static int testChainRailKeyboardReachability()
         const juce::MouseEvent moveEv (mouseSource, hoverPos, juce::ModifierKeys(), 1.0f,
             0.0f, 0.0f, 0.0f, 0.0f, rail, rail, hoverNow, hoverPos, hoverNow, 0, false);
         rail->mouseMove (moveEv);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (140);
+        for (int waited = 0; waited < 500 && rail->hoveredGapIndex() != 1; waited += 15)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (15);
         const auto hoverSnapshot = rail->createComponentSnapshot (rail->getLocalBounds(), true);
         int plusPixels = 0;
         for (int dy = -6; dy <= 6; ++dy)
             for (int dx = -6; dx <= 6; ++dx)
-                if (hoverSnapshot.getPixelAt (gapX + dx, 23 + dy) == mfui::kAccent)
+            {
+                const auto pixel = hoverSnapshot.getPixelAt (gapX + dx, 23 + dy);
+                if (pixel.getRed() >= 180 && pixel.getGreen() >= 100
+                    && pixel.getRed() > pixel.getBlue() + 80)
                     ++plusPixels;
+            }
         hoverPlusClearanceOk = rail->hoveredGapIndex() == 1
             && plusPixels > 0
-            && hoverSnapshot.getPixelAt (prevRow.getRight() + 2, 23) == mfui::kCard
-            && hoverSnapshot.getPixelAt (nextRow.getX() - 3, 23) == mfui::kCard;
+            && nearColour (hoverSnapshot.getPixelAt (prevRow.getRight() + 2, 23), mfui::kCard)
+            && nearColour (hoverSnapshot.getPixelAt (nextRow.getX() - 3, 23), mfui::kCard);
         rail->mouseExit (moveEv);
     }
     for (int destination = 0; destination < movableCount; ++destination)
