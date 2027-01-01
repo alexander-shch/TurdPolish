@@ -177,14 +177,14 @@ test('mobile processor picker covers the processing chain in groups', () => {
   assert.equal((picker.match(/<optgroup /g) || []).length, 4);
 });
 
-test('product captures have the expected dimensions', () => {
-  const heights = { standalone: 700, presets: 1040, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
-    eq: 560, 'dynamic-eq': 560, compressor: 560, 'de-esser': 560, 'gain-rider': 560, clarity: 560,
-    'room-echo': 560, pitch: 254, 'voice-fx': 230, reverb: 230, limiter: 560 };
+test('product captures have the expected 2x dimensions', () => {
+  const heights = { standalone: 1400, presets: 2080, gate: 1120, denoise: 1120, plosive: 1120, 'de-click': 1120,
+    eq: 1120, 'dynamic-eq': 1120, compressor: 1120, 'de-esser': 1120, 'gain-rider': 1120, clarity: 1120,
+    'room-echo': 1120, pitch: 508, 'voice-fx': 460, reverb: 460, limiter: 1120 };
   for (const [name, height] of Object.entries(heights)) {
     const png = fs.readFileSync(path.join(root, 'assets', `${name}.png`));
     assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);
-    assert.equal(png.readUInt32BE(16), ['pitch', 'voice-fx', 'reverb'].includes(name) ? 500 : 880, name);
+    assert.equal(png.readUInt32BE(16), ['pitch', 'voice-fx', 'reverb'].includes(name) ? 1000 : 1760, name);
     assert.equal(png.readUInt32BE(20), height, name);
   }
 });

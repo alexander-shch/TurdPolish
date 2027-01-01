@@ -791,7 +791,7 @@ static int testSingingKeepsPitchInMainChain()
     {
         if (! editor) return false;
         editor->setSize (880, 1040);
-        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (filename);
         file.deleteFile();
         juce::FileOutputStream stream (file);
@@ -802,7 +802,7 @@ static int testSingingKeepsPitchInMainChain()
     auto siteSnapshot = [&] (const char* filename, juce::Rectangle<int> area)
     {
         if (! editor) return false;
-        auto image = editor->createComponentSnapshot (area, true);
+        auto image = editor->createComponentSnapshot (area, true, 2.0f);
         auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (filename);
         file.deleteFile();
         juce::FileOutputStream stream (file);
@@ -824,8 +824,8 @@ static int testSingingKeepsPitchInMainChain()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         editor->selectModule ((int) Module::eq);
         ok = snapshot ("ui_superstar_chain.png") && ok;
-        // Give every processor enough vertical room to avoid capturing the viewport scrollbar.
-        editor->setSize (880, 1300);
+        // Keep the processor inspector at its designed compact height so the whole panel fits.
+        editor->setSize (880, 960);
         constexpr int sitePanelTop = 400;
         struct SiteModule { Module id; const char* file; };
         for (auto item : { SiteModule { Module::gate, "ui_site_gate.png" },
@@ -861,7 +861,7 @@ static int testSingingKeepsPitchInMainChain()
         {
             ModulePanel panel (*proc, moduleNames[(size_t) item.id], item.description);
             panel.setSize (500, panel.getMinimumHeight());
-            auto image = panel.createComponentSnapshot (panel.getLocalBounds(), true);
+            auto image = panel.createComponentSnapshot (panel.getLocalBounds(), true, 2.0f);
             auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (item.file);
             file.deleteFile();
             juce::FileOutputStream stream (file);
@@ -1011,7 +1011,7 @@ static int saveCurrentConsoleSnapshot()
 
         editor->setSize (880, 700);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
-        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build/ui_site_console.png");
         file.deleteFile();
         juce::FileOutputStream stream (file);
